@@ -50,4 +50,4 @@ python improved_alpha_submitter.py --use-hopeful-file --min-hopeful-count 50 --i
 # Start the main application with Ollama integration (concurrent mode)
 echo "Starting alpha orchestrator with Ollama using $MODEL_NAME in concurrent mode..."
 echo "Will generate 100 alpha ideas per cycle, then simulate in batches of 10..."
-python alpha_orchestrator.py --ollama-url http://localhost:11434 --ollama-model $MODEL_NAME --mode continuous --mining-interval 6 --batch-size 10 --max-concurrent 5
+python alpha_orchestrator.py --ollama-url https://api.edgefn.net/v1/chat/completions --ollama-model $MODEL_NAME --mode continuous --mining-interval 6 --batch-size 10 --max-concurrent 5

@@ -54,7 +54,7 @@ echo   - alpha-expression-miner
 echo   - ollama-webui
 echo.
 echo Web UI available at: http://localhost:3000
-echo Ollama API available at: http://localhost:11434
+echo Ollama API available at: https://api.edgefn.net/v1/chat/completions
 echo.
 echo To stop all services:
 echo   docker-compose down

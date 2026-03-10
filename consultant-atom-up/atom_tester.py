@@ -174,7 +174,7 @@ class AtomTester:
             'GLB': [1],  # GLB only has delay=1
             'EUR': [0, 1],
             'ASI': [1],  # ASI only has delay=1
-            'CHN': [1]   # CHN only has delay=1
+            'CHN': [1]  #CHN only has delay=1
         }
         
         for region, delays in region_delays.items():

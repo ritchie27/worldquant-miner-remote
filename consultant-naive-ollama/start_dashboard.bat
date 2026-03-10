@@ -37,7 +37,7 @@ echo.
 echo Services:
 echo - Dashboard: http://localhost:5000
 echo - Ollama WebUI: http://localhost:3000
-echo - Ollama API: http://localhost:11434
+echo - Ollama API: https://api.edgefn.net/v1/chat/completions
 echo.
 echo Press Ctrl+C to stop the dashboard
 echo.

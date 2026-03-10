@@ -3,7 +3,7 @@
 Enhanced Multi-Threaded Atom Tester with Operator Combinations
 - 8-thread management system similar to consultant-templates-ollama
 - Operator stacking combinations (0, 1, 2, 3 operators)
-- Ollama for intelligent operator combination generation
+- Remote for intelligent operator combination generation
 - Progress saving and resume functionality
 - Quality checks and submission validation
 - Region-based testing (ASI, CHN, EUR, GLB, USA)
@@ -16,21 +16,18 @@ import os
 import random
 import time
 import logging
-from typing import List, Dict, Tuple, Optional, Set
+from typing import List, Dict, Optional, Set
 from dataclasses import dataclass, asdict
 from requests.auth import HTTPBasicAuth
-import re
-from concurrent.futures import ThreadPoolExecutor, as_completed, Future
-import numpy as np
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 from datetime import datetime
-import threading
+
 import sys
-import math
-import subprocess
-from collections import defaultdict, Counter
-import statistics
-import ollama
-from itertools import combinations, product
+
+from collections import Counter
+
 
 # Configure logging with Unicode handling
 class SafeStreamHandler(logging.StreamHandler):
@@ -132,11 +129,14 @@ class ProgressState:
     last_save_time: float
 
 class OllamaOperatorGenerator:
-    """Generates operator combinations using Ollama for intelligent sequencing"""
+    """Generates operator combinations using Remote for intelligent sequencing"""
     
-    def __init__(self, model: str = "llama3.1", operators_file: str = "operatorRAW.json"):
-        """Initialize the Ollama operator generator"""
+    def __init__(self, model: str = "DeepSeek-R1-0528-Qwen3-8B", api_key: str = "sk-1HsVyQbw2Rbanpxh3276CaE02c25426dB7D879DfA1Fc7b3b",
+             api_endpoint: str = "https://api.edgefn.net/v1/chat/completions",operators_file: str = "operatorRAW.json"):
+        """Initialize the DeepSeek-R1-0528-Qwen3-8B operator generator"""
         self.model = model
+        self.api_key = api_key
+        self.api_endpoint = api_endpoint
         self.operators_file = operators_file
         self.operators = []
         self.simple_operators = []
@@ -144,10 +144,6 @@ class OllamaOperatorGenerator:
         
         # Load operators
         self._load_operators()
-        
-        # Initialize Ollama
-        self._setup_ollama()
-    
     def _load_operators(self):
         """Load operators from operatorRAW.json"""
         try:
@@ -198,22 +194,10 @@ class OllamaOperatorGenerator:
         
         # Default to simple for unknown operators
         return True
-    
-    def _setup_ollama(self):
-        """Setup Ollama connection"""
-        try:
-            # Test Ollama connection
-            response = ollama.chat(
-                model=self.model,
-                messages=[{"role": "user", "content": "Hello, are you ready to help with operator combinations?"}]
-            )
-            logger.info("✅ Ollama connection established")
-        except Exception as e:
-            logger.error(f"❌ Failed to setup Ollama: {e}")
-            raise
+
     
     def generate_operator_combinations(self, num_combinations: int = 10) -> List[OperatorCombination]:
-        """Generate operator combinations using Ollama intelligence"""
+        """Generate operator combinations using Remote intelligence"""
         combinations = []
         
         # Generate combinations for each stack level (reduced for faster generation)
@@ -243,8 +227,8 @@ class OllamaOperatorGenerator:
             ))
             return combinations
         
-        # Use Ollama to generate intelligent combinations (limited to avoid infinite loops)
-        max_ollama_attempts = min(num_combinations, 2)  # Limit Ollama calls to just 2 per level
+        # Use Remote to generate intelligent combinations (limited to avoid infinite loops)
+        max_ollama_attempts = min(num_combinations, 2)  # Limit Remote calls to just 2 per level
         for i in range(max_ollama_attempts):
             try:
                 combination = self._generate_single_combination(stack_level)
@@ -267,9 +251,9 @@ class OllamaOperatorGenerator:
         return combinations
     
     def _generate_single_combination(self, stack_level: int) -> Optional[OperatorCombination]:
-        """Generate a single combination using Ollama"""
+        """Generate a single combination using Remote"""
         
-        # Create context for Ollama
+        # Create context for Remote
         available_operators = self.simple_operators[:20]  # Limit to top 20 simple operators
         operator_names = [op['name'] for op in available_operators]
         
@@ -300,21 +284,45 @@ COMPLEXITY: simple
 """
         
         try:
-            response = ollama.chat(
-                model=self.model,
-                messages=[{"role": "user", "content": prompt}],
-                options={'timeout': 10}  # 10 second timeout
+            # 创建新的会话用于白山API调用
+            baishan_sess = requests.Session()
+            baishan_sess.headers.update({
+                'Authorization': f'Bearer {self.api_key}',
+                'Content-Type': 'application/json'
+            })
+
+            # 设置请求超时和重试
+            baishan_sess.timeout = (30, 180)  # 连接超时10秒，读取超时60秒
+
+            payload = {
+                'model': self.model,
+                "messages": [{"role": "user","content" : prompt}],
+                'stream': False,
+                'temperature': 0,
+                'top_p': 0.9
+            }
+            response = baishan_sess.post(
+                self.api_endpoint,
+                json=payload,
+                timeout=60
             )
-            
-            content = response['message']['content']
-            return self._parse_ollama_response(content, stack_level)
+            if response.status_code == 200:
+                response_data = response.json()
+                if 'choices' in response_data and len(response_data['choices']) > 0:
+                    message = response_data['choices'][0].get('message', {})
+                    content = message.get('content', '')
+                    logging.info(content)
+                    return self._parse_ollama_response(content, stack_level)  # 方法名调整
+            else:
+                logger.warning(f"⚠️ API call failed: {response.status_code}")
+                return None
             
         except Exception as e:
-            logger.warning(f"⚠️ Ollama generation failed: {e}")
+            logger.warning(f"⚠️ API generation failed: {e}")
             return None
     
     def _parse_ollama_response(self, content: str, stack_level: int) -> Optional[OperatorCombination]:
-        """Parse Ollama response into OperatorCombination"""
+        """Parse Remote response into OperatorCombination"""
         try:
             lines = content.strip().split('\n')
             operators = []
@@ -370,7 +378,7 @@ COMPLEXITY: simple
             )
             
         except Exception as e:
-            logger.warning(f"⚠️ Failed to parse Ollama response: {e}")
+            logger.warning(f"⚠️ Failed to parse Remote response: {e}")
             return None
     
     def _generate_fallback_combination(self, stack_level: int) -> OperatorCombination:
@@ -431,12 +439,12 @@ class EnhancedMultiThreadedAtomTester:
         self._load_data_fields()
         self._load_operators()
         
-        # Initialize Ollama generator (skip for now to avoid issues)
+        # Initialize Remote generator (skip for now to avoid issues)
         try:
             self.ollama_generator = OllamaOperatorGenerator()
-            logger.info("✅ Ollama generator initialized")
+            logger.info("✅ Remote generator initialized")
         except Exception as e:
-            logger.warning(f"⚠️ Ollama not available, using fallback combinations: {e}")
+            logger.warning(f"⚠️ Remote not available, using fallback combinations: {e}")
             self.ollama_generator = None
         
         # Generate operator combinations
@@ -532,9 +540,9 @@ class EnhancedMultiThreadedAtomTester:
             raise
     
     def _generate_operator_combinations(self):
-        """Generate operator combinations using Ollama"""
+        """Generate operator combinations using Remote"""
         if self.ollama_generator is None:
-            logger.info("🔄 Using fallback operator combinations (Ollama not available)")
+            logger.info("🔄 Using fallback operator combinations (Remote not available)")
             self._generate_fallback_combinations()
             return
             
@@ -547,7 +555,7 @@ class EnhancedMultiThreadedAtomTester:
             self._generate_fallback_combinations()
     
     def _generate_fallback_combinations(self):
-        """Generate fallback combinations without Ollama"""
+        """Generate fallback combinations without Remote"""
         combinations = []
         
         # 0 operator combinations
@@ -668,9 +676,10 @@ class EnhancedMultiThreadedAtomTester:
     def _check_submission_quality(self, alpha_id: str) -> Dict:
         """Check submission quality and return color status"""
         try:
+            logging.info("Check alpha submission........")
             # Check alpha submission
             check_url = f"https://api.worldquantbrain.com/alphas/{alpha_id}/check"
-            response = self.sess.get(check_url, timeout=30)
+            response = self.sess.get(check_url, timeout=60)
             
             if response.status_code != 200:
                 return {"status": "error", "color": "RED", "message": "Failed to check submission"}
@@ -736,15 +745,23 @@ class EnhancedMultiThreadedAtomTester:
                     "maxTrade": "OFF",
                     "language": "FASTEXPR",
                     "visualization": False,
-                    "testPeriod": "P5Y0M0D"
+                     "testPeriod": "P5Y0M0D"
                 },
                 "regular": expression
             }
-            
+            logging.info(f"simulation data: {simulation_data}")
+            logging.info("begin simulations.....")
             # Submit simulation
             submit_url = "https://api.worldquantbrain.com/simulations"
-            response = self.sess.post(submit_url, json=simulation_data, timeout=60)
+            response = self.sess.post(submit_url, json=simulation_data, timeout=300)
             
+            # Add these lines to log the response
+            logger.info(f"Simulation submission response status: {response.status_code}")
+            try:
+                logger.info(f"Simulation submission response body: {response.text}")
+            except Exception as log_e:
+                logger.warning(f"Could not log response body: {log_e}")
+
             if response.status_code != 201:
                 return AtomTestResult(
                     atom_id="",
@@ -862,6 +879,7 @@ class EnhancedMultiThreadedAtomTester:
         
         while time.time() - start_time < max_wait_time:
             try:
+                logging.info("monitor simulation progress...")
                 # Check simulation status
                 status_url = f"https://api.worldquantbrain.com/alphas/{alpha_id}/status"
                 response = self.sess.get(status_url, timeout=10)
@@ -876,7 +894,7 @@ class EnhancedMultiThreadedAtomTester:
                 if status == 1:  # Completed
                     # Get results
                     results_url = f"https://api.worldquantbrain.com/alphas/{alpha_id}/results"
-                    results_response = self.sess.get(results_url, timeout=30)
+                    results_response = self.sess.get(results_url, timeout=60)
                     
                     if results_response.status_code == 200:
                         results = results_response.json()
@@ -971,7 +989,7 @@ class EnhancedMultiThreadedAtomTester:
         except Exception as e:
             logger.warning(f"⚠️ Failed to save results: {e}")
     
-    def run_multi_threaded_atom_tests(self, max_workers: int = 8, resume: bool = False):
+    def run_multi_threaded_atom_tests(self, max_workers: int = 1, resume: bool = False):
         """Run multi-threaded atom tests with operator combinations"""
         logger.info("🚀 Starting Enhanced Multi-Threaded Atom Testing System...")
         logger.info(f"🔧 Using {max_workers} workers for parallel processing")
@@ -1031,9 +1049,7 @@ class EnhancedMultiThreadedAtomTester:
                     self._test_single_atom,
                     task['data_field'],
                     task['operator_combination'],
-                    task['region'],
-                    'TOP3000',  # Default universe
-                    'INDUSTRY'  # Default neutralization
+                    task['region']
                 )
                 future_to_task[future] = task
             
@@ -1094,7 +1110,7 @@ class EnhancedMultiThreadedAtomTester:
 def main():
     """Main function"""
     parser = argparse.ArgumentParser(description='Enhanced Multi-Threaded Atom Tester')
-    parser.add_argument('--workers', type=int, default=8, help='Number of worker threads')
+    parser.add_argument('--workers', type=int, default=3, help='Number of worker threads')
     parser.add_argument('--resume', action='store_true', help='Resume from previous progress')
     
     args = parser.parse_args()

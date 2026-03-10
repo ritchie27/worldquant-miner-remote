@@ -1,0 +1,74 @@
+{
+  "best_alpha": null,
+  "best_score": 0,
+  "results_history": [
+    {
+      "alpha_id": "leZjp5zO",
+      "expression": "ts_decay_linear(debt_lt, 22)",
+      "settings": {
+        "region": "EUR",
+        "universe": "TOP2500",
+        "instrumentType": "EQUITY",
+        "delay": 0,
+        "decay": 0,
+        "neutralization": "INDUSTRY",
+        "truncation": 0.05,
+        "pasteurization": "ON",
+        "unitHandling": "VERIFY",
+        "nanHandling": "OFF",
+        "maxTrade": "OFF",
+        "language": "FASTEXPR",
+        "visualization": false,
+        "testPeriod": "P5Y0M0D"
+      },
+      "sharpe": 0,
+      "fitness": 0,
+      "turnover": 0,
+      "returns": 0,
+      "drawdown": 0,
+      "margin": 0,
+      "longCount": 0,
+      "shortCount": 0,
+      "timestamp": 1766050906.1124887,
+      "success": true,
+      "error_message": ""
+    },
+    {
+      "alpha_id": "ZYL73d5n",
+      "expression": "inst_pnl(income_tax, 512)",
+      "settings": {
+        "region": "EUR",
+        "universe": "TOP2500",
+        "instrumentType": "EQUITY",
+        "delay": 0,
+        "decay": 0,
+        "neutralization": "INDUSTRY",
+        "truncation": 0.05,
+        "pasteurization": "ON",
+        "unitHandling": "VERIFY",
+        "nanHandling": "OFF",
+        "maxTrade": "OFF",
+        "language": "FASTEXPR",
+        "visualization": false,
+        "testPeriod": "P5Y0M0D"
+      },
+      "sharpe": 0,
+      "fitness": 0,
+      "turnover": 0,
+      "returns": 0,
+      "drawdown": 0,
+      "margin": 0,
+      "longCount": 0,
+      "shortCount": 0,
+      "timestamp": 1766052258.418811,
+      "success": true,
+      "error_message": ""
+    }
+  ],
+  "genetic_algo": {
+    "population": [],
+    "generation": 0
+  },
+  "selected_region": "EUR",
+  "selected_universe": "TOP2500"
+}

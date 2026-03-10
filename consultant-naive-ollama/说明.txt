@@ -1,0 +1,8 @@
+# 1. 首先启动Alpha Orchestrator
+python alpha_orchestrator.py
+
+# 2. 启动Web Dashboard
+python web_dashboard.py
+
+# 3. 启动Alpha Generator
+python alpha_generator_ollama.py

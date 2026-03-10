@@ -64,7 +64,7 @@ Create a `credential.txt` file with your WorldQuant credentials:
 ## Access Points
 
 - Web Dashboard: http://localhost:5000
-- Ollama API: http://localhost:11434
+- Ollama API: https://api.edgefn.net/v1/chat/completions
 
 ## Support
 

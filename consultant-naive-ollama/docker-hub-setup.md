@@ -249,7 +249,7 @@ Create a `credential.txt` file with your WorldQuant credentials:
 ## Access Points
 
 - Web Dashboard: http://localhost:5000
-- Ollama API: http://localhost:11434
+- Ollama API: https://api.edgefn.net/v1/chat/completions
 
 ## Support
 
@@ -342,7 +342,7 @@ services:
       - ./results:/app/results
       - ./logs:/app/logs
     environment:
-      - OLLAMA_URL=http://localhost:11434
+      - api_url=https://api.edgefn.net/v1/chat/completions
       - MODEL_NAME=llama3.2:3b
       - MINING_INTERVAL=6
       - BATCH_SIZE=3

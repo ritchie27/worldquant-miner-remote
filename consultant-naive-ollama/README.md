@@ -64,7 +64,7 @@ start_gpu.bat
 Open your browser and navigate to:
 - **Main Dashboard**: http://localhost:5000
 - **Ollama WebUI**: http://localhost:3000
-- **Ollama API**: http://localhost:11434
+- **Ollama API**: https://api.edgefn.net/v1/chat/completions
 
 ## 📊 Web Dashboard Features
 
@@ -94,7 +94,7 @@ The web dashboard provides real-time monitoring and control:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `OLLAMA_URL` | `http://localhost:11434` | Ollama API endpoint |
+| `api_url` | `https://api.edgefn.net/v1/chat/completions` | Ollama API endpoint |
 | `MODEL_NAME` | `llama3.2:3b` | LLM model to use |
 | `MINING_INTERVAL` | `6` | Hours between mining runs |
 | `BATCH_SIZE` | `3` | Alphas per generation batch |
@@ -183,7 +183,7 @@ docker run --rm --gpus all nvidia/cuda:11.6.2-base-ubuntu20.04 nvidia-smi
 docker logs naive-ollma-gpu
 
 # Test Ollama API
-curl http://localhost:11434/api/tags
+curl https://api.edgefn.net/v1/chat/completions/api/tags
 ```
 
 #### WorldQuant Authentication

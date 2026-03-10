@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ProjectModuleManager">
+    <modules>
+      <module fileurl="file://$PROJECT_DIR$/alpha-icu/.idea/alpha-icu.iml" filepath="$PROJECT_DIR$/alpha-icu/.idea/alpha-icu.iml" />
+      <module fileurl="file://$PROJECT_DIR$/consultant-atom-up/.idea/consultant-atom-up.iml" filepath="$PROJECT_DIR$/consultant-atom-up/.idea/consultant-atom-up.iml" />
+      <module fileurl="file://$PROJECT_DIR$/consultant-multi-arm-bandit-ollama/.idea/consultant-multi-arm-bandit-ollama.iml" filepath="$PROJECT_DIR$/consultant-multi-arm-bandit-ollama/.idea/consultant-multi-arm-bandit-ollama.iml" />
+      <module fileurl="file://$PROJECT_DIR$/consultant-naive-ollama/.idea/consultant-naive-ollama.iml" filepath="$PROJECT_DIR$/consultant-naive-ollama/.idea/consultant-naive-ollama.iml" />
+      <module fileurl="file://$PROJECT_DIR$/consultant-templates-ollama/.idea/consultant-templates-ollama.iml" filepath="$PROJECT_DIR$/consultant-templates-ollama/.idea/consultant-templates-ollama.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/worldquant-miner.iml" filepath="$PROJECT_DIR$/.idea/worldquant-miner.iml" />
+    </modules>
+  </component>
+</project>

@@ -44,7 +44,7 @@ else
 fi
 
 echo "Ollama service started successfully with model: $MODEL_NAME"
-echo "Ollama API available at http://localhost:11434"
+echo "Ollama API available at https://api.edgefn.net/v1/chat/completions"
 
 # Keep the container running
 tail -f /app/logs/ollama.log

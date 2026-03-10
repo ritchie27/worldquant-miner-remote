@@ -35,8 +35,8 @@ class MiningConfig:
     generator_batch_size: int = 10
     generator_sleep_time: int = 30
     mining_interval_hours: int = 6
-    ollama_url: str = "http://localhost:11434"
-    ollama_model: str = "deepseek-r1:8b"
+    ollama_url: str = "http://https://api.edgefn.net/v1/chat/completions"
+    ollama_model: str = "DeepSeek-R1-0528-Qwen3-8B"
 
 class IntegratedAlphaMiner:
     """Integrated alpha miner that combines adaptive mining with alpha generation."""
@@ -352,10 +352,10 @@ def main():
                       help='Alpha generator sleep time (default: 30)')
     parser.add_argument('--mining-interval', type=int, default=6,
                       help='Mining interval in hours for continuous mode (default: 6)')
-    parser.add_argument('--ollama-url', type=str, default='http://localhost:11434',
-                      help='Ollama API URL (default: http://localhost:11434)')
-    parser.add_argument('--ollama-model', type=str, default='deepseek-r1:8b',
-                      help='Ollama model to use (default: deepseek-r1:8b)')
+    parser.add_argument('--ollama-url', type=str, default='http://https://api.edgefn.net/v1/chat/completions',
+                      help='Ollama API URL (default: http://https://api.edgefn.net/v1/chat/completions)')
+    parser.add_argument('--ollama-model', type=str, default='DeepSeek-R1-0528-Qwen3-8B',
+                      help='Ollama model to use (default: DeepSeek-R1-0528-Qwen3-8B)')
     
     args = parser.parse_args()
     

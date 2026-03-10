@@ -30,8 +30,8 @@ Examples:
     parser.add_argument(
         '--workers', '-w',
         type=int,
-        default=8,
-        help='Number of worker threads (default: 8)'
+        default=3,
+        help='Number of worker threads (default: 1)'
     )
     
     parser.add_argument(
@@ -80,23 +80,6 @@ def check_requirements():
     print(f"✅ Found {len(cache_files)} cache files")
     return True
 
-def check_ollama():
-    """Check if Ollama is available"""
-    try:
-        import ollama
-        # Test if Ollama is running
-        ollama.list()
-        print("✅ Ollama is available and running")
-        return True
-    except Exception as e:
-        print("⚠️ Warning: Ollama is not available or not running!")
-        print("The system will use fallback operator combinations instead of AI-generated ones.")
-        print("To use Ollama:")
-        print("1. Install Ollama: https://ollama.ai/")
-        print("2. Start Ollama service")
-        print("3. Pull a model: ollama pull llama3.1")
-        print()
-        return False
 
 def main():
     """Main function"""
@@ -109,9 +92,7 @@ def main():
     # Check requirements
     if not check_requirements():
         sys.exit(1)
-    
-    # Check Ollama (optional)
-    ollama_available = check_ollama()
+
     
     # Check for existing progress
     progress_file = "atom_test_progress.json"

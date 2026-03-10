@@ -104,7 +104,7 @@ The alpha dashboard provides comprehensive monitoring and control:
 ### Access URLs
 - **Main Dashboard**: http://localhost:5000
 - **Ollama WebUI**: http://localhost:3000
-- **Ollama API**: http://localhost:11434
+- **Ollama API**: https://api.edgefn.net/v1/chat/completions
 
 ### Dashboard Features
 
@@ -149,7 +149,7 @@ The application accepts these arguments (modify in docker-compose.yml):
 - `--sleep-time`: Sleep between batches in seconds (default: 30)
 - `--max-concurrent`: Maximum concurrent simulations (default: 3)
 - `--log-level`: Logging level (default: INFO)
-- `--ollama-url`: Ollama API URL (default: http://localhost:11434)
+- `--ollama-url`: Ollama API URL (default: https://api.edgefn.net/v1/chat/completions)
 - `--mode`: Operation mode (continuous, daily, generator, miner, submitter)
 - `--mining-interval`: Hours between mining runs (default: 6)
 
@@ -192,7 +192,7 @@ The system includes a comprehensive web dashboard for monitoring and control:
 **Access URLs:**
 - **Alpha Dashboard**: http://localhost:5000 (Main monitoring interface)
 - **Ollama WebUI**: http://localhost:3000 (Ollama chat interface)
-- **Ollama API**: http://localhost:11434 (API endpoint)
+- **Ollama API**: https://api.edgefn.net/v1/chat/completions (API endpoint)
 
 **Dashboard Features:**
 - **Real-time Status**: GPU utilization, Ollama status, orchestrator activity
@@ -243,7 +243,7 @@ The system includes a comprehensive web dashboard for monitoring and control:
 4. **Network Issues:**
    ```bash
    # Test Ollama connectivity
-   curl http://localhost:11434/api/tags
+   curl https://api.edgefn.net/v1/chat/completions/api/tags
    
    # Test WorldQuant Brain connectivity
    docker-compose exec naive-ollma python -c "

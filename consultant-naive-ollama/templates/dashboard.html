@@ -211,8 +211,8 @@
                 <button class="btn btn-success" onclick="triggerMining()">Trigger Mining</button>
                 <button class="btn btn-warning" onclick="triggerSubmission()">Trigger Submission</button>
                 <button class="btn btn-primary" onclick="triggerAlphaGeneration()">Generate Alpha</button>
-                <a href="http://localhost:3000" target="_blank" class="btn btn-primary">Ollama WebUI</a>
-                <a href="http://localhost:11434/api/tags" target="_blank" class="btn btn-primary">Ollama API</a>
+                <!--<a href="http://localhost:3000" target="_blank" class="btn btn-primary">Ollama WebUI</a>
+                <a href="https://api.edgefn.net/v1/chat/completions/api/tags" target="_blank" class="btn btn-primary">Ollama API</a>-->
             </div>
         </div>
         
@@ -276,7 +276,8 @@
             const i = Math.floor(Math.log(bytes) / Math.log(k));
             return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
         }
-        
+
+
         function updateStatusGrid() {
             const grid = document.getElementById('statusGrid');
             grid.innerHTML = '';

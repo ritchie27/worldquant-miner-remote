@@ -50,7 +50,7 @@ python alpha_orchestrator.py --mode continuous --mining-interval 4
 | `--mining-interval` | `6` | Mining interval in hours for continuous mode |
 | `--batch-size` | `3` | Batch size for operations |
 | `--credentials` | `./credential.txt` | Path to credentials file |
-| `--ollama-url` | `http://localhost:11434` | Ollama API URL |
+| `--ollama-url` | `https://api.edgefn.net/v1/chat/completions` | Ollama API URL |
 
 ### Modes
 

@@ -9,35 +9,37 @@ import sys
 import os
 from requests.auth import HTTPBasicAuth
 
-def check_ollama():
-    """Check if Ollama is running and FinGPT model is available"""
-    print("🔍 Checking Ollama...")
+def check_baishan_api():
+    """Check if the Baishan AI API is accessible and the API key is set."""
+    print("🔍 Checking Baishan AI API...")
     
+    api_key = os.getenv("BAISHAN_API_KEY")
+    if not api_key:
+        print("❌ BAISHAN_API_KEY environment variable not set.")
+        return False
+    
+    print("✅ BAISHAN_API_KEY is set.")
+
     try:
-        # Check if Ollama is running
-        response = requests.get("http://localhost:11434/api/tags", timeout=10)
+        headers = {
+            "Authorization": f"Bearer {api_key}", 
+            "Content-Type": "application/json"
+        }
+        # A lightweight request to check connectivity and authentication
+        response = requests.post("https://api.edgefn.net/v1/chat/completions", headers=headers, json={"model": "DeepSeek-R1-0528-Qwen3-8B", "messages": [{"role": "user", "content": "ping"}]}, timeout=10)
+        
         if response.status_code == 200:
-            models = response.json().get("models", [])
-            print(f"✅ Ollama is running with {len(models)} models")
-            
-            # Check for FinGPT model
-            fingpt_models = [m for m in models if "fingpt" in m.get("name", "").lower()]
-            if fingpt_models:
-                print(f"✅ FinGPT model found: {fingpt_models[0]['name']}")
-                return True
-            else:
-                print("⚠️  FinGPT model not found. You may need to pull it:")
-                print("   docker-compose exec naive-ollma ollama pull fingpt")
-                return False
+            print("✅ Baishan AI API is accessible and authentication is likely valid.")
+            return True
+        elif response.status_code == 401:
+            print("❌ Baishan AI API authentication failed (401 Unauthorized). Check your API key.")
+            return False
         else:
-            print(f"❌ Ollama API returned status {response.status_code}")
+            print(f"❌ Baishan AI API returned status {response.status_code}: {response.text[:100]}...")
             return False
             
-    except requests.exceptions.ConnectionError:
-        print("❌ Cannot connect to Ollama. Is it running?")
-        return False
-    except Exception as e:
-        print(f"❌ Error checking Ollama: {e}")
+    except requests.exceptions.RequestException as e:
+        print(f"❌ Cannot connect to Baishan AI API: {e}")
         return False
 
 def check_worldquant_credentials():
@@ -110,41 +112,41 @@ def check_docker_services():
         print(f"❌ Error checking Docker services: {e}")
         return False
 
-def test_ollama_generation():
-    """Test if Ollama can generate responses"""
-    print("🔍 Testing Ollama generation...")
+def test_api_generation():
+    """Test if the Baishan AI API can generate responses."""
+    print("🔍 Testing Baishan AI API generation...")
     
+    api_key = os.getenv("BAISHAN_API_KEY")
+    if not api_key:
+        print("❌ BAISHAN_API_KEY not set, skipping generation test.")
+        return False
+
     try:
-        test_prompt = "Generate a simple alpha factor expression: ts_mean(returns, 20)"
-        
-        data = {
-            'model': 'fingpt',
-            'prompt': test_prompt,
-            'stream': False,
-            'temperature': 0.1,
-            'num_predict': 100  # Use num_predict instead of max_tokens for Ollama
+        headers = {
+            "Authorization": f"Bearer {api_key}", 
+            "Content-Type": "application/json"
         }
-        
-        response = requests.post(
-            "http://localhost:11434/api/generate",
-            json=data,
-            timeout=60
-        )
+        data = {
+            "model": "DeepSeek-R1-0528-Qwen3-8B",
+            "messages": [{"role": "user", "content": "Generate a simple alpha factor expression."}]
+        }
+
+        response = requests.post("https://api.edgefn.net/v1/chat/completions", headers=headers, json=data, timeout=60)
         
         if response.status_code == 200:
             result = response.json()
-            if 'response' in result:
-                print("✅ Ollama generation test successful")
+            if 'choices' in result and len(result['choices']) > 0:
+                print("✅ Baishan AI API generation test successful.")
                 return True
             else:
-                print("❌ Unexpected Ollama response format")
+                print(f"❌ Unexpected API response format: {result}")
                 return False
         else:
-            print(f"❌ Ollama generation test failed: {response.status_code}")
+            print(f"❌ API generation test failed with status {response.status_code}: {response.text[:100]}...")
             return False
             
-    except Exception as e:
-        print(f"❌ Error testing Ollama generation: {e}")
+    except requests.exceptions.RequestException as e:
+        print(f"❌ Error testing API generation: {e}")
         return False
 
 def main():
@@ -153,9 +155,8 @@ def main():
     print("=" * 40)
     
     checks = [
-        ("Docker Services", check_docker_services),
-        ("Ollama", check_ollama),
-        ("Ollama Generation", test_ollama_generation),
+        ("Baishan AI API", check_baishan_api),
+        ("API Generation", test_api_generation),
         ("WorldQuant Credentials", check_worldquant_credentials),
     ]
     

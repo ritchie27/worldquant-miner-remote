@@ -12,7 +12,7 @@ services:
       - ./results:/app/results
       - ./logs:/app/logs
     environment:
-      - OLLAMA_URL=http://localhost:11434
+      - api_url=https://api.edgefn.net/v1/chat/completions
       - MODEL_NAME=llama3.2:3b
       - MINING_INTERVAL=6
       - BATCH_SIZE=3
@@ -25,7 +25,7 @@ services:
               capabilities: [gpu]
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      test: ["CMD", "curl", "-f", "https://api.edgefn.net/v1/chat/completions/api/tags"]
       interval: 30s
       timeout: 10s
       retries: 3

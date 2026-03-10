@@ -19,9 +19,9 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 class ContinuousAlphaExpressionMiner:
-    def __init__(self, credentials_path, ollama_url=None, mining_interval=6):
+    def __init__(self, credentials_path, api_url=None, mining_interval=6):
         self.miner = AlphaExpressionMiner(credentials_path)
-        self.ollama_url = ollama_url
+        self.api_url = api_url
         self.mining_interval = mining_interval * 3600  # Convert hours to seconds
         self.hopeful_alphas_file = 'hopeful_alphas.json'
         
@@ -147,8 +147,8 @@ def main():
     parser = argparse.ArgumentParser(description='Continuous Alpha Expression Miner')
     parser.add_argument('--credentials', type=str, default='./credential.txt',
                       help='Path to credentials file (default: ./credential.txt)')
-    parser.add_argument('--ollama-url', type=str, default='http://localhost:11434',
-                      help='Ollama API URL (default: http://localhost:11434)')
+    parser.add_argument('--ollama-url', type=str, default='https://api.edgefn.net/v1/chat/completions',
+                      help='Ollama API URL (default: https://api.edgefn.net/v1/chat/completions)')
     parser.add_argument('--mining-interval', type=int, default=6,
                       help='Mining interval in hours (default: 6)')
     parser.add_argument('--log-level', type=str, default='INFO',
@@ -163,7 +163,7 @@ def main():
     try:
         miner = ContinuousAlphaExpressionMiner(
             args.credentials, 
-            args.ollama_url, 
+            args.api_url, 
             args.mining_interval
         )
         miner.run_continuous_mining()

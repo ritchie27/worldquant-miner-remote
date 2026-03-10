@@ -1,0 +1,93 @@
+一、核心 Python 文件改动
+1. alpha_generator_ollama.py - 主要 API 调用逻辑
+需要修改的关键部分：
+
+Ollama client 初始化代码
+generate_alpha_ideas_with_ollama() 方法
+所有包含 http://localhost:11434 的 URL
+模型名称和参数配置
+2. alpha_expression_miner.py - 表达式挖掘器
+需要修改：
+
+Ollama API 调用逻辑
+表达式生成时的模型交互
+3. alpha_orchestrator.py - 编排器
+需要修改：
+
+对 Ollama 服务的依赖检查
+模型调用配置
+4. adaptive_alpha_miner.py - 自适应挖掘器
+需要修改：
+
+所有 Ollama 相关的模型调用
+5. integrated_alpha_miner.py - 集成挖掘器
+需要修改：
+
+Alpha 生成中的 Ollama API 调用
+6. web_dashboard.py - Web 监控面板
+需要修改：
+
+GPU 状态监控 → API 状态监控
+Ollama 连接状态检查
+移除本地模型相关监控
+
+
+
+consultant-templates-ollama 模块必须修改
+模板生成逻辑
+generate_template_with_persona() - 需要重写AI调用
+generate_multiple_templates() - 批量生成修改
+adaptive_template_generation() - 自适应生成修改
+2. 多臂强盗机策略
+探索和利用策略保持不变
+但模板生成部分需要修改
+3. 并发执行机制
+ThreadPoolExecutor部分保持不变
+但AI调用部分需要重写
+
+
+IND区域Alpha优化方案
+1. 参数配置优化
+根据现有经验和代码中的配置，IND区域的alpha应采用以下参数设置：
+region: IND（而非INDIA）
+universe: TOP500（代码中已定义）
+delay: 1（大多数情况下）
+neutralization: INDUSTRY（默认选项）
+truncation: 0.08（平衡个体风险控制与因子表达能力）
+2. 模板生成优化
+Robust Universe Sharpe改进
+代码中多次提到Robust Universe Sharpe问题，这是IND区域的关键挑战。可以从以下方面优化：
+在模板生成阶段增加对Sharpe比率的关注
+实现更强的中性化处理（group_neutralize）
+优化风险调整机制（winsorize, scale等操作）
+WC约束优化
+解决wc10-wc15失败问题：
+控制换手率(turnover)，避免过高值
+增强因子稳定性，避免过度拟合
+适当调整decay参数（可尝试0和5两个值）
+3. 数据字段选择策略
+IND区域有其特殊性，应该：
+优先选择在IND区域覆盖率高的数据字段
+避免使用ASI池中没有但在USA常用的数据字段
+重点关注分析师(analyst)类数据，这类数据在IND区域表现较好
+4. 操作符使用优化
+根据代码分析，应该：
+避免过度使用某些操作符（实现黑名单机制）
+强制操作符多样性，防止模板同质化
+优先使用经过验证的高性能操作符组合
+5. 模板质量控制
+实现更严格的模板质量检测机制：
+增加PnL质量检查，识别平坦化收益曲线
+实施更全面的相关性检测
+对失败模板进行深度分析，避免重复相同错误
+6. 区域特定优化
+基于IND区域特点进行优化：
+实现专门针对IND区域的模板生成策略
+增加对IND区域特有问题的处理逻辑（如Robust Universe Sharpe低）
+利用主题加成提高alpha质量
+7. 优化队列管理
+改进当前的优化队列系统：
+增加对IND区域成功alpha的权重
+实现基于区域的模板演化机制
+建立IND区域专用的成功模板库
+这些建议基于代码分析和IND区域alpha开发的常见问题，实施这些优化应该能够显著提高IND区域alpha的表现和通过率。

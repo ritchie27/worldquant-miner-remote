@@ -27,8 +27,8 @@ class AlphaDashboard:
         """Get overall system status."""
         status = {
             "timestamp": datetime.now().isoformat(),
-            "gpu": self.get_gpu_status(),
-            "ollama": self.get_ollama_status(),
+            # "gpu": self.get_gpu_status(),
+            "ollama": self.get_remote_api_status(),
             "orchestrator": self.get_orchestrator_status(),
             "worldquant": self.get_worldquant_status(),
             "recent_activity": self.get_recent_activity(),
@@ -61,22 +61,33 @@ class AlphaDashboard:
         
         return {"status": "unknown", "error": "GPU information not available"}
     
-    def get_ollama_status(self) -> Dict:
-        """Get Ollama service status."""
+    def get_remote_api_status(self) -> Dict:
+        """获取远程白山智算API状态"""
         try:
-            response = requests.get("http://localhost:11434/api/tags", timeout=5)
+            url = "https://api.edgefn.net/v1/chat/completions"
+            headers = {
+                "Authorization": "Bearer sk-1HsVyQbw2Rbanpxh3276CaE02c25426dB7D879DfA1Fc7b3b",
+                "Content-Type": "application/json"
+            }
+            data = {
+                "model": "DeepSeek-R1-0528-Qwen3-8B",
+                "messages": [{"role": "user", "content": "Hello, how are you?"}]
+            }
+
+            response = requests.post(url, headers=headers, json=data)
+            print(response.json())
             if response.status_code == 200:
-                data = response.json()
-                models = data.get("models", [])
+                # data = response.json()
+                # models = data.get("models", [])
                 return {
                     "status": "running",
-                    "models": [model.get("name", "") for model in models],
-                    "model_count": len(models)
+                    "models": "DeepSeek-R1-0528-Qwen3-8B",
+                    "model_count": 1
                 }
         except Exception as e:
             logger.warning(f"Could not get Ollama status: {e}")
         
-        return {"status": "not_responding", "error": "Ollama service not available"}
+        return {"status": "not_responding", "error": "Remote Api service not available"}
     
     def get_orchestrator_status(self) -> Dict:
         """Get orchestrator status from Docker container logs."""
@@ -459,6 +470,6 @@ if __name__ == '__main__':
     print("Starting Alpha Generator Dashboard...")
     print("Dashboard will be available at: http://localhost:5000")
     print("Ollama WebUI: http://localhost:3000")
-    print("Ollama API: http://localhost:11434")
+    print("Ollama API: https://api.edgefn.net/v1/chat/completions")
     
     app.run(host='0.0.0.0', port=5000, debug=True)

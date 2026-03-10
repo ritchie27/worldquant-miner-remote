@@ -5,15 +5,33 @@ import os
 import time
 import logging
 import schedule
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import List, Dict
-from requests.auth import HTTPBasicAuth
+from dotenv import load_dotenv
+
 import subprocess
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import queue
+
+
 from dataclasses import dataclass
+
+# 加载 .env 文件中的环境变量
+load_dotenv()
+
+
+def check_required_env_vars() -> bool:
+    """检查必需的环境变量是否已设置"""
+    required_vars = ["BAISHAN_API_KEY"]
+    missing_vars = [var for var in required_vars if not os.getenv(var)]
+
+    if missing_vars:
+        print(f"❌ 错误: 缺少必需的环境变量: {', '.join(missing_vars)}")
+        print("请在项目根目录的 .env 文件中设置这些变量，或直接设置环境变量。")
+        print("示例 .env 文件内容:")
+        print("BAISHAN_API_KEY=your_api_key_here")
+        return False
+    return True
 
 # Configure logging
 logging.basicConfig(
@@ -36,27 +54,31 @@ class ModelInfo:
 
 class ModelFleetManager:
     """Manages a fleet of models with automatic downgrading on VRAM issues."""
-    
-    def __init__(self, ollama_url: str = "http://localhost:11434"):
+
+    def __init__(self, ollama_url: str = "https://api.edgefn.net/v1/chat/completions"):
         self.ollama_url = ollama_url
+        # 从环境变量获取API密钥，如果不存在则报错
+        self.api_key = os.getenv("BAISHAN_API_KEY")
+        if not self.api_key:
+            raise ValueError("BAISHAN_API_KEY 环境变量未设置。请在.env文件中设置或直接设置环境变量。")
         self.current_model_index = 0
         self.vram_error_count = 0
         self.max_vram_errors = 3  # Number of VRAM errors before downgrading
-        
+
         # Model fleet ordered by priority (largest to smallest)
         # Optimized for RTX A4000 (16GB VRAM) with DeepSeek-R1 reasoning models
         self.model_fleet = [
-            ModelInfo("deepseek-r1:8b", 5200, 1, "DeepSeek-R1 8B - Reasoning model (RTX A4000 optimized)"),
-            ModelInfo("deepseek-r1:7b", 4700, 2, "DeepSeek-R1 7B - Reasoning model"),
-            ModelInfo("deepseek-r1:1.5b", 1100, 3, "DeepSeek-R1 1.5B - Reasoning model"),
-            ModelInfo("llama3:3b", 2048, 4, "Llama 3.2 3B - Fallback model"),
-            ModelInfo("phi3:mini", 2200, 5, "Phi3 mini - Emergency fallback"),
+            ModelInfo("DeepSeek-R1-0528-Qwen3-8B", 5200, 1, "DeepSeek-R1-0528-Qwen3-8B - Reasoning model (BAISHAN optimized)")
+            # ModelInfo("deepseek-r1:7b", 4700, 2, "DeepSeek-R1 7B - Reasoning model"),
+            # ModelInfo("deepseek-r1:1.5b", 1100, 3, "DeepSeek-R1 1.5B - Reasoning model"),
+            # ModelInfo("llama3:3b", 2048, 4, "Llama 3.2 3B - Fallback model"),
+            # ModelInfo("phi3:mini", 2200, 5, "Phi3 mini - Emergency fallback"),
         ]
-        
+
         # State file to persist current model selection
         self.state_file = "model_fleet_state.json"
         self.load_state()
-        
+
     def load_state(self):
         """Load the current model state from file."""
         try:
@@ -70,7 +92,7 @@ class ModelFleetManager:
             logger.warning(f"Could not load state: {e}")
             self.current_model_index = 0
             self.vram_error_count = 0
-    
+
     def save_state(self):
         """Save the current model state to file."""
         try:
@@ -85,40 +107,53 @@ class ModelFleetManager:
             logger.info(f"Saved state: {state}")
         except Exception as e:
             logger.error(f"Could not save state: {e}")
-    
+
     def get_current_model(self) -> ModelInfo:
         """Get the current model in use."""
         if self.current_model_index >= len(self.model_fleet):
             self.current_model_index = len(self.model_fleet) - 1
         return self.model_fleet[self.current_model_index]
-    
+
     def get_available_models(self) -> List[str]:
         """Get list of available models via Ollama API."""
         try:
-            response = requests.get(f"{self.ollama_url}/api/tags")
+            # 创建新的会话用于白山API调用
+            baishan_sess = requests.Session()
+            baishan_sess.headers.update({
+                'Authorization': f'Bearer {self.api_key}',
+                'Content-Type': 'application/json'
+            })
+
+            # 设置请求超时和重试
+            baishan_sess.timeout = (10, 60)  # 连接超时10秒，读取超时60秒
+            response = baishan_sess.post(
+                self.ollama_url,
+                timeout=60
+            )
+
             if response.status_code == 200:
                 models_data = response.json()
-                return [model['name'] for model in models_data.get('models', [])]
+                return [model['id'] for model in models_data.get('data', [])]
             else:
                 logger.warning(f"Failed to get available models: {response.status_code}")
                 return []
         except Exception as e:
             logger.error(f"Error getting available models: {e}")
             return []
-    
-    def downgrade_model(self):
-        """Downgrade to the next smaller model."""
-        if self.current_model_index < len(self.model_fleet) - 1:
-            self.current_model_index += 1
-            self.vram_error_count = 0
-            self.save_state()
-            current_model = self.get_current_model()
-            logger.warning(f"🔄 Downgraded to model: {current_model.name} ({current_model.description})")
-            return True
-        else:
-            logger.error("❌ Cannot downgrade further - already at smallest model")
-            return False
-    
+
+    # def downgrade_model(self):
+    #     """Downgrade to the next smaller model."""
+    #     if self.current_model_index < len(self.model_fleet) - 1:
+    #         self.current_model_index += 1
+    #         self.vram_error_count = 0
+    #         self.save_state()
+    #         current_model = self.get_current_model()
+    #         logger.warning(f"🔄 Downgraded to model: {current_model.name} ({current_model.description})")
+    #         return True
+    #     else:
+    #         logger.error("❌ Cannot downgrade further - already at smallest model")
+    #         return False
+
     def reset_to_largest_model(self):
         """Reset to the largest model."""
         self.current_model_index = 0
@@ -127,17 +162,17 @@ class ModelFleetManager:
         current_model = self.get_current_model()
         logger.info(f"🔄 Reset to largest model: {current_model.name} ({current_model.description})")
         return True
-            
+
     def trigger_application_reset(self):
         """Trigger a complete application reset."""
         logger.warning("🔄 Triggering application reset - returning to largest model")
         return self.reset_to_largest_model()
-    
+
     def get_fleet_status(self) -> Dict:
         """Get the current status of the model fleet."""
         current_model = self.get_current_model()
         available_models = self.get_available_models()
-        
+
         return {
             'current_model': {
                 'name': current_model.name,
@@ -149,26 +184,23 @@ class ModelFleetManager:
             'max_vram_errors': self.max_vram_errors,
             'available_models': available_models,
             'current_model_available': current_model.name in available_models,
-            'fleet_size': len(self.model_fleet),
+            # 'fleet_size': len(self.model_fleet),
             'can_downgrade': self.current_model_index < len(self.model_fleet) - 1
         }
     
 class AlphaOrchestrator:
     """Enhanced alpha orchestrator that manages the integrated alpha miner."""
     
-    def __init__(self, credentials_path: str, ollama_url: str = "http://localhost:11434"):
+    def __init__(self, credentials_path: str, ollama_url: str = "https://api.edgefn.net/v1/chat/completions"):
+        self.model_fleet_manager = ModelFleetManager(ollama_url)
         self.credentials_path = credentials_path
         self.ollama_url = ollama_url
-        
-        # Model fleet management
-        self.model_fleet_manager = ModelFleetManager(ollama_url)
-        
         # Process management
         self.integrated_miner_process = None
         self.vram_monitor_process = None
         self.restart_thread = None
         self.running = True
-        
+
         # Configuration
         self.max_concurrent_simulations = 3
         self.restart_interval = 30 * 60  # 30 minutes
@@ -393,7 +425,7 @@ class AlphaOrchestrator:
         if not self.restart_thread or not self.restart_thread.is_alive():
             self.restart_thread = threading.Thread(target=self._restart_monitor_loop, daemon=True)
             self.restart_thread.start()
-            logger.info("🔄 Restart monitoring started (30-minute intervals)")
+            logger.info("Restart monitoring started (30-minute intervals)")
     
     def _restart_monitor_loop(self):
         """Monitor and restart processes every 30 minutes."""
@@ -549,8 +581,8 @@ def main():
     parser = argparse.ArgumentParser(description='Enhanced Alpha Orchestrator - Manage integrated alpha mining system')
     parser.add_argument('--credentials', type=str, default='./credential.txt',
                       help='Path to credentials file (default: ./credential.txt)')
-    parser.add_argument('--ollama-url', type=str, default='http://localhost:11434',
-                      help='Ollama API URL (default: http://localhost:11434)')
+    parser.add_argument('--ollama-url', type=str, default='https://api.edgefn.net/v1/chat/completions',
+                      help='Ollama API URL (default: https://api.edgefn.net/v1/chat/completions)')
     parser.add_argument('--mode', type=str, 
                       choices=['daily', 'continuous', 'single', 'submitter', 'fleet-status', 'fleet-reset', 'fleet-downgrade', 'fleet-reset-app', 'restart', 'status'],
                       default='continuous', help='Operation mode (default: continuous)')

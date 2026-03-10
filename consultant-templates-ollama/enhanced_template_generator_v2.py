@@ -25,12 +25,13 @@ from datetime import datetime
 import threading
 import sys
 import math
-import subprocess
-import ollama
 
-# Configure logging with UTF-8 encoding to handle Unicode characters
-import io
-import codecs
+
+from dotenv import load_dotenv
+
+# 加载 .env 文件中的环境变量
+load_dotenv()
+
 
 # Create a safe stream handler that handles Unicode errors gracefully
 class SafeStreamHandler(logging.StreamHandler):
@@ -572,22 +573,29 @@ class ProgressTracker:
         sys.stdout.flush()
 
 class EnhancedTemplateGeneratorV2:
-    def __init__(self, credentials_path: str, ollama_model: str = "qwen2.5-coder:7b", max_concurrent: int = 8, 
+    def __init__(self, credentials_path: str, ollama_model: str = "DeepSeek-R1-0528-Qwen3-8B", max_concurrent: int = 8,
                  progress_file: str = "template_progress_v2.json", results_file: str = "enhanced_results_v2.json"):
         """Initialize the enhanced template generator with TRUE CONCURRENT subprocess execution"""
         self.sess = requests.Session()
         self.credentials_path = credentials_path
         self.ollama_model = ollama_model
-        self.ollama_url = "http://127.0.0.1:11434"  # Default Ollama URL
+        self.api_endpoint = "https://api.edgefn.net/v1/chat/completions"  # Default BAISHAN_API_KEY URL
+        # 从环境变量获取API密钥，如果不存在则报错
+        self.api_key = os.getenv("BAISHAN_API_KEY")
+        if not self.api_key:
+            raise ValueError("BAISHAN_API_KEY 环境变量未设置。请在.env文件中设置或直接设置环境变量。")
         self.max_concurrent = min(max_concurrent, 8)  # WorldQuant Brain limit is 8
         self.progress_file = progress_file
         self.results_file = results_file
         self.progress_tracker = ProgressTracker()
-        self.bandit = MultiArmBandit(exploration_rate=0.3, decay_rate=0.001, decay_interval=100)
+        # self.bandit = MultiArmBandit(exploration_rate=0.3, decay_rate=0.001, decay_interval=100)
+        # 降低探索率，更稳定
+        self.bandit = MultiArmBandit(exploration_rate=0.15, decay_rate=0.0005, decay_interval=200)
         
         # Operator usage tracking and blacklist
         self.operator_usage_count = {}  # Track operator usage frequency
         self.operator_blacklist = set()  # Temporarily blacklisted operators
+        
         self.blacklist_threshold = 5  # Blacklist after 5 uses in recent templates
         self.max_operator_usage = 10  # Max times an operator can be used before blacklisting
         self.blacklist_file = "operator_blacklist.json"
@@ -705,7 +713,7 @@ class EnhancedTemplateGeneratorV2:
             "GLB": {"0": 1.0, "1": 1.5},  # delay=1 has higher multiplier (delay=0 not available)
             "EUR": {"0": 1.7, "1": 1.4},  # delay=0 has higher multiplier
             "ASI": {"0": 1.0, "1": 1.5},  # delay=1 has higher multiplier (delay=0 not available)
-            "CHN": {"0": 1.0, "1": 1.8}   # delay=1 has higher multiplier (delay=0 not available)
+            "CHN": {"0": 1.0, "1": 1.8}# delay=1 has higher multiplier (delay=0 not available)
         }
         
         # Load operators and data fields
@@ -1295,7 +1303,7 @@ Reasoning:
 
 Generate 3 PROFITABLE optimized alpha expressions:"""
 
-        # Call Ollama API for optimization
+        # Call Remote API for optimization
         response = self.call_ollama_api(optimization_prompt)
         if not response:
             logger.error(f"Failed to get optimization suggestions for iteration {iteration}")
@@ -1510,7 +1518,7 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
         self.total_simulations += 1
         
         # Phase 1 to Phase 2: Switch to exploitation at 100 successful simulations
-        # DISABLED: Keep using Ollama generation throughout to maintain consistent logging
+        # DISABLED: Keep using Remote generation throughout to maintain consistent logging
         if False and (self.current_phase == "explore_exploit" and 
             self.total_simulations >= self.phase_switch_threshold):
             self.current_phase = "exploit"
@@ -1520,7 +1528,7 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
             logger.info(f"🎯 EXPLOITATION PHASE: Will now use top-performing templates with dataset substitution across regions")
         
         # Phase 2 to Phase 3: Switch back to explore/exploit at 300 total simulations (100 + 200)
-        # DISABLED: Keep using Ollama generation throughout to maintain consistent logging
+        # DISABLED: Keep using Remote generation throughout to maintain consistent logging
         elif False and (self.current_phase == "exploit" and 
               self.total_simulations >= self.exploitation_end_threshold):
             self.current_phase = "loop"
@@ -1667,7 +1675,7 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
         }
     
     def _generate_exploitation_fallback_template(self) -> Dict:
-        """Generate a new template using pure Ollama when no existing templates meet exploitation criteria"""
+        """Generate a new template using pure Remote when no existing templates meet exploitation criteria"""
         # Choose a random region for template generation
         target_region = random.choice(self.active_regions)
         
@@ -1686,7 +1694,7 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
         templates = self._generate_step_by_step_templates(target_region, 1)
         
         if not templates:
-            logger.error(f"🎯 EXPLOITATION FALLBACK: Failed to generate Ollama template for {target_region}")
+            logger.error(f"🎯 EXPLOITATION FALLBACK: Failed to generate Remote template for {target_region}")
             return None
         
         # Take the first generated template
@@ -1766,41 +1774,43 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                             
                             # Only include fields that match ALL parameters exactly
                             if (field_region == region and 
-                                field_universe == config.universe and 
+                                field_universe == config.universe and
                                 field_delay == delay):
                                 matching_fields.append(field)
                         
                         if len(matching_fields) == 0:
                             logger.warning(f"⚠️ Cached data doesn't match expected parameters!")
                             logger.warning(f"   Expected: region={region}, universe={config.universe}, delay={delay}")
-                            
+
                             # Show what we actually have in cache
                             if cached_data:
                                 sample_field = cached_data[0]
                                 logger.warning(f"   Cached field region: {sample_field.get('region', 'UNKNOWN')}")
                                 logger.warning(f"   Cached field universe: {sample_field.get('universe', 'UNKNOWN')}")
                                 logger.warning(f"   Cached field delay: {sample_field.get('delay', 'UNKNOWN')}")
-                            
+
                             logger.warning(f"⚠️ Cache mismatch detected, will refetch data...")
                             # Don't return cached data, let it refetch
                         else:
                             logger.info(f"✅ Cached data validation: {len(matching_fields)} fields match exact parameters")
                             return matching_fields
-                    
+
                     # If we get here, either no cached data or validation failed
                     logger.error(f"🚨 CACHE VALIDATION FAILED: Cannot use cached data due to region mismatch!")
                     logger.error(f"   Expected: region={region}, universe={config.universe}, delay={delay}")
                     logger.error(f"   This could cause 'unknown variable' errors - will refetch from API")
                     # DO NOT return cached data - force refetch to prevent cross-region contamination
                     return []
-            
-            logger.info(f"No cache found for {region} delay={delay}, fetching from API...")
+
             config = self.region_configs[region]
-            
+            logger.info(f"Region config for {region}: {config}")
+            logger.info(f"No cache found for {region} delay={delay}, fetching from API...")
+
+
             # First get available datasets from multiple categories
             categories = ['fundamental', 'analyst', 'model', 'news', 'alternative']
             all_dataset_ids = []
-            
+
             for category in categories:
                 datasets_params = {
                     'category': category,
@@ -1810,10 +1820,10 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                     'universe': config.universe,
                     'limit': 20
                 }
-                
+
                 logger.info(f"Getting {category} datasets for region {region}")
                 datasets_response = self.make_api_request('GET', 'https://api.worldquantbrain.com/data-sets', params=datasets_params)
-                
+
                 if datasets_response.status_code == 200:
                     datasets_data = datasets_response.json()
                     available_datasets = datasets_data.get('results', [])
@@ -1822,25 +1832,25 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                     logger.info(f"Found {len(category_dataset_ids)} {category} datasets for region {region}")
                 else:
                     logger.warning(f"Failed to get {category} datasets for region {region}")
-            
+
             # Remove duplicates and use the combined list
             dataset_ids = list(set(all_dataset_ids))
-            
+
             if not dataset_ids:
                 logger.warning(f"No datasets found for region {region}, using fallback datasets")
                 dataset_ids = ['fundamental6', 'fundamental2', 'analyst4', 'model16', 'model51', 'news12']
-            
+
             logger.info(f"Total unique datasets for region {region}: {len(dataset_ids)}")
-            
+
             # Get fields from datasets with pagination
             all_fields = []
             max_datasets = min(10, len(dataset_ids))  # Use up to 10 datasets
-            
+
             for dataset in dataset_ids[:max_datasets]:
                 dataset_fields = []
                 page = 1
                 max_pages = 5  # Get up to 5 pages per dataset
-                
+
                 while page <= max_pages:
                     params = {
                         'dataset.id': dataset,
@@ -1851,7 +1861,7 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                         'limit': 50,  # Increased from 20 to 50 per page
                         'page': page
                     }
-                    
+
                     response = self.make_api_request('GET', 'https://api.worldquantbrain.com/data-fields', params=params)
                     if response.status_code == 200:
                         data = response.json()
@@ -1864,49 +1874,49 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                     else:
                         logger.warning(f"Failed to get fields from dataset {dataset} page {page}")
                         break
-                
+
                 all_fields.extend(dataset_fields)
                 logger.info(f"Total fields from dataset {dataset}: {len(dataset_fields)}")
-            
+
             # Remove duplicates
             unique_fields = {field['id']: field for field in all_fields}.values()
             field_list = list(unique_fields)
             logger.info(f"Total unique fields for region {region}: {len(field_list)} (from {max_datasets} datasets)")
-            
+
             # Filter fields to ensure they match the exact parameters
             filtered_fields = []
             for field in field_list:
                 field_region = field.get('region', '')
                 field_universe = field.get('universe', '')
                 field_delay = field.get('delay', -1)
-                
+
                 # Only include fields that match ALL parameters exactly
-                if (field_region == region and 
-                    field_universe == config.universe and 
+                if (field_region == region and
+                    field_universe == config.universe and
                     field_delay == delay):
                     filtered_fields.append(field)
-            
+
             logger.info(f"🔍 FILTERED FIELDS: {len(filtered_fields)} fields match exact parameters")
             logger.info(f"   Region: {region}, Universe: {config.universe}, Delay: {delay}")
-            
+
             if len(filtered_fields) == 0:
                 logger.warning(f"⚠️ No fields found matching exact parameters!")
                 logger.warning(f"   Expected: region={region}, universe={config.universe}, delay={delay}")
-                
+
                 # Show what we actually got
                 if field_list:
                     sample_field = field_list[0]
                     logger.warning(f"   Sample field region: {sample_field.get('region', 'UNKNOWN')}")
                     logger.warning(f"   Sample field universe: {sample_field.get('universe', 'UNKNOWN')}")
                     logger.warning(f"   Sample field delay: {sample_field.get('delay', 'UNKNOWN')}")
-                
+
                 # Use unfiltered fields as fallback but log the mismatch
                 logger.warning(f"⚠️ Using unfiltered fields as fallback (may cause simulation issues)")
                 field_list = field_list
             else:
                 field_list = filtered_fields
                 logger.info(f"✅ Using {len(field_list)} fields that match exact parameters")
-            
+
             # Cache the fetched data
             try:
                 with open(cache_file, 'w') as f:
@@ -1914,17 +1924,17 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                 logger.info(f"Cached {len(field_list)} fields to {cache_file}")
             except Exception as cache_error:
                 logger.warning(f"Failed to cache data fields: {cache_error}")
-            
+
             return field_list
-            
+
         except Exception as e:
             logger.error(f"Failed to get data fields for region {region}: {e}")
             return []
-    
+
     def clear_data_fields_cache(self, region: str = None, delay: int = None):
         """Clear cached data fields for a specific region/delay or all caches"""
         import glob
-        
+
         if region and delay is not None:
             # Clear specific cache
             cache_file = f"data_fields_cache_{region}_{delay}.json"
@@ -1940,14 +1950,14 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                 os.remove(cache_file)
                 logger.info(f"Cleared cache file: {cache_file}")
             logger.info(f"Cleared {len(cache_files)} cache files")
-    
+
     def get_cache_info(self):
         """Get information about cached data fields"""
         import glob
-        
+
         cache_files = glob.glob("data_fields_cache_*.json")
         cache_info = {}
-        
+
         for cache_file in cache_files:
             try:
                 with open(cache_file, 'r') as f:
@@ -1955,13 +1965,13 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                     cache_info[cache_file] = len(data)
             except Exception as e:
                 cache_info[cache_file] = f"Error: {e}"
-        
+
         return cache_info
-    
+
     def validate_template_syntax(self, template: str, valid_fields: List[str]) -> Tuple[bool, str]:
         """Validate template syntax and field usage - more lenient approach"""
         return True, ""
-    
+
     def load_operator_blacklist(self) -> List[str]:
         """Load blacklisted operators from JSON file"""
         try:
@@ -1979,10 +1989,10 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
             return []
 
     def call_ollama_api(self, prompt: str, max_retries: int = 3) -> Optional[str]:
-        """Call Ollama API to generate templates using structured outputs"""
+        """Call Remote API to generate templates using structured outputs"""
         # Load blacklisted operators
         blacklisted_operators = self.load_operator_blacklist()
-        
+
         # Build system prompt with blacklist information
         system_prompt = """You are a revolutionary quantitative finance AI that BREAKS CONVENTIONAL PATTERNS and creates INNOVATIVE alpha expressions. 
         
@@ -2012,7 +2022,7 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
         - Think about market microstructure and behavioral finance insights
         - Consider cross-asset relationships and alternative data connections
         - Push the limits of what's considered "normal" in quantitative finance"""
-        
+
         # Add blacklist information if any operators are blacklisted
         if blacklisted_operators:
             system_prompt += f"""
@@ -2022,7 +2032,7 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
         {', '.join(blacklisted_operators)}
         
         These operators have been overused or are causing issues. Generate templates using other available operators only."""
-        
+
         system_prompt += """
 
         🎨 CREATIVE OUTPUT REQUIREMENTS:
@@ -2035,7 +2045,7 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
         - Avoids boring, predictable patterns that everyone uses
         
         Remember: You are not here to be safe and conventional. You are here to REVOLUTIONIZE quantitative finance with your creativity!"""
-        
+
         # Define JSON schema for structured outputs
         json_schema = {
             "type": "object",
@@ -2053,11 +2063,11 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
             "required": ["templates"],
             "additionalProperties": False
         }
-        
+
         for attempt in range(max_retries):
             try:
-                logger.info(f"Ollama API call attempt {attempt + 1}/{max_retries}")
-                
+                logger.info(f"Remote API call attempt {attempt + 1}/{max_retries}")
+
                 # TRACE: Log input details
                 logger.info(f"🔍 OLLAMA INPUT TRACE:")
                 logger.info(f"   Model: {self.ollama_model}")
@@ -2066,63 +2076,97 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                 logger.info(f"   User prompt preview: {prompt[:200]}...")
                 logger.info(f"   JSON schema: {json_schema}")
                 logger.info(f"   Options: temperature=0, top_p=0.9, num_predict=1000, timeout=30")
-                
-                response = ollama.chat(
-                    model=self.ollama_model,
-                    messages=[
+
+                # Prepare Remote API request
+                model_name = self.ollama_model
+                ollama_data = {
+                    'model': model_name,
+                    "messages": [
                         {
                             "role": "system",
                             "content": system_prompt
                         },
-                        {
-                            "role": "user", 
-                            "content": prompt
-                        }
+                        {"role": "user",
+                         "content": prompt}
                     ],
-                    format=json_schema,  # Use structured outputs
-                    options={
-                        "temperature": 0,  # Set to 0 for more deterministic output with structured outputs
-                        "top_p": 0.9,
-                        "num_predict": 1000,  # Reduced from 2000 to prevent timeouts
-                        "timeout": 30  # Add timeout
-                    }
-                )
-                
-                # TRACE: Log response details
-                logger.info(f"🔍 OLLAMA OUTPUT TRACE:")
-                logger.info(f"   Response type: {type(response)}")
-                logger.info(f"   Response keys: {list(response.keys()) if isinstance(response, dict) else 'Not a dict'}")
-                if 'message' in response:
-                    logger.info(f"   Message keys: {list(response['message'].keys()) if isinstance(response['message'], dict) else 'Not a dict'}")
-                    if 'content' in response['message']:
-                        content = response['message']['content']
-                        logger.info(f"   Content length: {len(content)} chars")
-                        logger.info(f"   Content preview: {content[:300]}...")
+                    format : json_schema,  # Use structured outputs
+                    'stream': False,
+                    'think': False,
+                    'temperature': 0,
+                    'top_p': 0.9 # Use num_predict instead of max_tokens for Remote
+                }
+
+                print("Sending request to Remote API...")
+                try:
+                    # 创建新的会话用于白山API调用
+                    baishan_sess = requests.Session()
+                    baishan_sess.headers.update({
+                        'Authorization': f'Bearer {self.api_key}',
+                        'Content-Type': 'application/json'
+                    })
+
+                    # 设置请求超时和重试
+                    baishan_sess.timeout = (10, 60)  # 连接超时10秒，读取超时60秒
+
+                    response = baishan_sess.post(
+                        self.api_endpoint,
+                        json=ollama_data,
+                        timeout=60
+                    )
+
+                    print(f"Remote API response status: {response.status_code}")
+                    print(f"Remote API response: {response.text[:500]}...")  # Print first 500 chars
+
+                    if response.status_code == 500:
+                        logging.error(f"Remote API returned 500 error: {response.text}")
+                        # Trigger model downgrade for 500 errors
+                        self._handle_ollama_error("500_error")
+                        return []
+                    elif response.status_code != 200:
+                        raise Exception(f"Remote API request failed: {response.text}")
+
+                except requests.exceptions.Timeout:
+                    logging.error("Remote API request timed out (1800s)")
+                    # Trigger model downgrade for timeouts
+                    self._handle_ollama_error("timeout")
+                    return []
+                except requests.exceptions.ConnectionError as e:
+                    if "Read timed out" in str(e):
+                        logging.error("Remote API read timeout")
+                        # Trigger model downgrade for read timeouts
+                        self._handle_ollama_error("read_timeout")
+                        return []
                     else:
-                        logger.error(f"   ❌ No 'content' key in message: {response['message']}")
-                else:
-                    logger.error(f"   ❌ No 'message' key in response: {response}")
-                
-                content = response['message']['content']
-                logger.info("Ollama API call successful")
-                
+                        raise e
+
+                response_data = response.json()
+
+                if 'choices' in response_data and len(response_data['choices']) > 0:
+                    logger.info("Remote API call successful")
+                    message = response_data['choices'][0].get('message', {})
+                    content = message.get('content', '')
                 # Parse and validate structured output
                 try:
                     logger.info(f"🔍 JSON PARSING TRACE:")
                     logger.info(f"   Raw content: {content}")
                     parsed_json = json.loads(content)
                     logger.info(f"   Parsed JSON type: {type(parsed_json)}")
-                    logger.info(f"   Parsed JSON keys: {list(parsed_json.keys()) if isinstance(parsed_json, dict) else 'Not a dict'}")
-                    
+                    logger.info(
+                        f"   Parsed JSON keys: {list(parsed_json.keys()) if isinstance(parsed_json, dict) else 'Not a dict'}")
+
                     if 'templates' in parsed_json and isinstance(parsed_json['templates'], list):
-                        logger.info(f"✅ Structured output validation successful: {len(parsed_json['templates'])} templates")
+                        logger.info(
+                            f"✅ Structured output validation successful: {len(parsed_json['templates'])} templates")
                         logger.info(f"   Templates: {parsed_json['templates']}")
                         return content
                     else:
                         logger.error(f"❌ Invalid structured output: missing 'templates' key or not a list")
-                        logger.error(f"   Available keys: {list(parsed_json.keys()) if isinstance(parsed_json, dict) else 'Not a dict'}")
-                        logger.error(f"   'templates' key exists: {'templates' in parsed_json if isinstance(parsed_json, dict) else False}")
-                        logger.error(f"   'templates' is list: {isinstance(parsed_json.get('templates'), list) if isinstance(parsed_json, dict) else False}")
+                        logger.error(
+                            f"   Available keys: {list(parsed_json.keys()) if isinstance(parsed_json, dict) else 'Not a dict'}")
+                        logger.error(
+                            f"   'templates' key exists: {'templates' in parsed_json if isinstance(parsed_json, dict) else False}")
+                        logger.error(
+                            f"   'templates' is list: {isinstance(parsed_json.get('templates'), list) if isinstance(parsed_json, dict) else False}")
                         if attempt < max_retries - 1:
                             time.sleep(2 ** attempt)
                             continue
@@ -2134,9 +2178,9 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                         time.sleep(2 ** attempt)
                         continue
                     return None
-                    
+
             except Exception as e:
-                logger.error(f"❌ Ollama API call failed: {e}")
+                logger.error(f"❌ Remote API call failed: {e}")
                 logger.error(f"🔍 EXCEPTION TRACE:")
                 logger.error(f"   Exception type: {type(e).__name__}")
                 logger.error(f"   Exception message: {str(e)}")
@@ -2148,22 +2192,22 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                     continue
                 logger.error(f"   All retries exhausted, returning None")
                 return None
-        
+
         return None
-    
+
     def generate_templates_for_region_with_retry(self, region: str, num_templates: int = 1, max_retries: int = 5) -> List[Dict]:
         """Generate templates with retry logic and error learning"""
         for attempt in range(max_retries):
             logger.info(f"🔄 Template generation attempt {attempt + 1}/{max_retries} for {region}")
-            
+
             templates = self.generate_templates_for_region(region, num_templates)
-            
+
             if templates:
                 logger.info(f"✅ Successfully generated {len(templates)} templates for {region} on attempt {attempt + 1}")
                 return templates
             else:
                 logger.warning(f"❌ Template generation failed for {region} on attempt {attempt + 1}")
-                
+
                 if attempt < max_retries - 1:
                     # Record the failure for learning (we don't have a specific template, so record a generic failure)
                     self.record_failure(region, "Template generation failed", f"Attempt {attempt + 1} - No valid templates generated")
@@ -2172,64 +2216,64 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                 else:
                     logger.error(f"🚫 All {max_retries} attempts failed for {region}. Discarding this attempt.")
                     self.record_failure(region, "All attempts failed", f"Failed after {max_retries} attempts")
-        
+
         return []  # Return empty list if all attempts failed
-    
+
     def generate_templates_for_region(self, region: str, num_templates: int = 10) -> List[Dict]:
         """Generate templates for a specific region with validation"""
         logger.info(f"Generating {num_templates} templates for region: {region}")
-        
+
         # Log current field strategy status
         strategy_status = self.get_field_strategy_status()
         logger.info(f"🎯 FIELD STRATEGY STATUS: {strategy_status['strategy_mode']} (Elites: {strategy_status['elite_templates_found']}, Time since last: {strategy_status['time_since_last_elite']:.0f}s)")
-        
+
         # Check if we're in exploitation phase
-        # DISABLED: Always use Ollama generation to maintain consistent logging
+        # DISABLED: Always use Remote generation to maintain consistent logging
         if False and self.exploitation_phase:
             logger.info(f"🎯 EXPLOITATION PHASE: Using top-performing templates with dataset substitution for {region}")
             return self.create_exploitation_templates(num_templates)
-        
+
         # Check if we're in loop phase (back to explore/exploit)
         if self.current_phase == "loop":
             logger.info(f"🔄 LOOP PHASE: Resuming normal explore/exploit template generation for {region}")
             # Continue with normal template generation
-        
+
         # DEFAULT: Use step-by-step generation (separate field and operator selection)
         logger.info(f"🤖 STEP-BY-STEP MODE (DEFAULT): Expression will be generated step-by-step with separate field and operator selection")
         return self._generate_step_by_step_templates(region, num_templates)
-    
+
     def _generate_step_by_step_templates(self, region: str, num_templates: int, delay: int = None) -> List[Dict]:
         """Generate templates using step-by-step approach: 1) Choose fields, 2) Choose operators, 3) Build template"""
         logger.info(f"🤖 STEP-BY-STEP GENERATION: Generating {num_templates} templates for {region}")
-        
+
         # If delay is None, use optimal delay
         if delay is None:
             delay = self.select_optimal_delay(region)
             logger.info(f"🔧 DELAY SYNC: Using optimal delay {delay} for {region}")
-        
+
         templates = []
-        
+
         for i in range(num_templates):
             logger.info(f"🔄 STEP-BY-STEP: Template {i+1}/{num_templates}")
-            
+
             # Step 1: Choose data fields
             selected_fields = self._choose_data_fields_step(region, delay)
             if not selected_fields:
                 logger.warning(f"❌ No fields selected for template {i+1}")
                 continue
-            
+
             # Step 2: Choose operators (with exploitation hook)
             selected_operators = self._choose_operators_step_with_exploitation(region, selected_fields, i)
             if not selected_operators:
                 logger.warning(f"❌ No operators selected for template {i+1}")
                 continue
-            
+
             # Step 3: Build template
             template = self._build_template_step(region, selected_fields, selected_operators)
             if not template:
                 logger.warning(f"❌ Template building failed for template {i+1}")
                 continue
-            
+
             # Step 4: Validate and add to results
             is_valid, fixed_template = self._validate_template_step(template, region, delay)
             if is_valid:
@@ -2244,31 +2288,31 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                 logger.info(f"✅ STEP-BY-STEP Template {i+1}: {fixed_template}")
         else:
                 logger.warning(f"❌ Template validation failed for template {i+1}")
-        
+
         return templates
-    
+
     def _choose_data_fields_step(self, region: str, delay: int = None) -> List[Dict]:
-        """Step 1: Let Ollama choose data fields"""
+        """Step 1: Let Remote choose data fields"""
         logger.info(f"📊 STEP 1: Choosing data fields for {region}")
-        
+
         # If delay is None, use optimal delay
         if delay is None:
             delay = self.select_optimal_delay(region)
             logger.info(f"🔧 DELAY SYNC: Using optimal delay {delay} for {region}")
-        
+
         # Get data fields
         data_fields = self.get_data_fields_for_region(region, delay)
         if not data_fields:
             logger.warning(f"❌ No data fields found for {region} delay={delay}")
             return []
-        
+
         # Log cache file info for debugging
         cache_file = f"data_fields_cache_{region}_{delay}.json"
         if os.path.exists(cache_file):
             logger.info(f"📁 Using cache file: {cache_file}")
         else:
             logger.info(f"📁 No cache file found: {cache_file}, using API data")
-        
+
         # CRITICAL: Double-check that all fields are region-specific
         region_specific_fields = []
         cross_region_fields = []
@@ -2279,36 +2323,36 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
             else:
                 cross_region_fields.append(field)
                 logger.warning(f"🚨 CROSS-REGION FIELD DETECTED: {field.get('id', 'UNKNOWN')} from {field_region} used in {region}")
-        
+
         if len(region_specific_fields) == 0:
             logger.error(f"🚨 NO REGION-SPECIFIC FIELDS: All fields are from other regions!")
             logger.error(f"🚨 Cross-region fields found: {[f.get('id', 'UNKNOWN') for f in cross_region_fields[:5]]}")
             return []
-        
+
         if len(region_specific_fields) != len(data_fields):
             logger.warning(f"🔧 REGION FILTER: Filtered {len(data_fields) - len(region_specific_fields)} cross-region fields")
             logger.warning(f"🔧 Using {len(region_specific_fields)} region-specific fields for {region}")
             data_fields = region_specific_fields
-        
+
         # BALANCED FIELD SELECTION: Mix of high-usage and low-usage fields
         def get_usage_score(field):
             user_count = field.get('userCount', 0)
             alpha_count = field.get('alphaCount', 0)
             return user_count + alpha_count
-        
+
         # Categorize fields by usage
         data_fields.sort(key=get_usage_score)
         total_fields = len(data_fields)
-        
+
         # Define usage categories
         low_usage_fields = data_fields[:total_fields//3]  # Bottom third (lowest usage)
         medium_usage_fields = data_fields[total_fields//3:2*total_fields//3]  # Middle third
         high_usage_fields = data_fields[2*total_fields//3:]  # Top third (highest usage)
-        
+
         # Randomly decide selection strategy (30% chance for all high-usage, 70% for balanced)
         import random
         selection_strategy = random.choice(['balanced', 'balanced', 'balanced', 'all_high_usage'])
-        
+
         if selection_strategy == 'all_high_usage':
             # Sometimes select all high-usage fields to stir things up
             selected_fields = high_usage_fields[:30] if len(high_usage_fields) >= 30 else high_usage_fields
@@ -2317,32 +2361,32 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
             # Balanced selection: mix of low, medium, and high usage fields
             # 40% low-usage, 40% medium-usage, 20% high-usage
             low_count = min(12, len(low_usage_fields))  # 40% of 30 fields
-            medium_count = min(12, len(medium_usage_fields))  # 40% of 30 fields  
+            medium_count = min(12, len(medium_usage_fields))  # 40% of 30 fields
             high_count = min(6, len(high_usage_fields))  # 20% of 30 fields
-            
+
             # Randomly select from each category
             selected_low = random.sample(low_usage_fields, low_count) if low_usage_fields else []
             selected_medium = random.sample(medium_usage_fields, medium_count) if medium_usage_fields else []
             selected_high = random.sample(high_usage_fields, high_count) if high_usage_fields else []
-            
+
             selected_fields = selected_low + selected_medium + selected_high
             # Shuffle to mix the categories
             random.shuffle(selected_fields)
-            
+
             logger.info(f"🎯 BALANCED STRATEGY: {len(selected_low)} low-usage, {len(selected_medium)} medium-usage, {len(selected_high)} high-usage fields")
-        
+
         # Use the selected fields for the prompt
         data_fields = selected_fields[:30]  # Limit to 30 fields for the prompt
-        
+
         # Log usage statistics for debugging
         usage_stats = []
         for field in data_fields[:10]:  # Show first 10 fields
             user_count = field.get('userCount', 0)
             alpha_count = field.get('alphaCount', 0)
             usage_stats.append(f"{field['id']}: users={user_count}, alphas={alpha_count}")
-        
+
         logger.info(f"📊 SELECTED FIELDS: {usage_stats[:5]}")
-        
+
         # Create field selection prompt with indexed list
         fields_desc = []
         for i, field in enumerate(data_fields[:30]):  # Show first 30 fields with indices
@@ -2353,13 +2397,13 @@ Generate 3 PROFITABLE optimized alpha expressions:"""
                 field_type_info = "MATRIX (use Time Series operators: ts_rank, ts_delta, ts_mean, ts_std, ts_corr, ts_regression, vec_avg, vec_sum, vec_max, vec_min)"
             else:
                 field_type_info = "REGULAR (use standard operators)"
-            
+
             # Include usage information
             user_count = field.get('userCount', 0)
             alpha_count = field.get('alphaCount', 0)
             usage_info = f"users={user_count}, alphas={alpha_count}"
             fields_desc.append(f"[{i}] {field['id']}: {field.get('description', 'No description')} [{field_type_info}] [{usage_info}]")
-        
+
         prompt = f"""
 🎯 DATA FIELD SELECTION FOR {region.upper()}
 
@@ -2380,23 +2424,44 @@ INSTRUCTIONS:
 RESPONSE FORMAT:
 [0, 1, 4]
 """
-        
+
         try:
-            import ollama
-            response = ollama.chat(
-                model=self.ollama_model,
-                messages=[{'role': 'user', 'content': prompt}],
-                options={'temperature': 0.7, 'top_p': 0.9}
+            # 创建新的会话用于白山API调用
+            baishan_sess = requests.Session()
+            baishan_sess.headers.update({
+                'Authorization': f'Bearer {self.api_key}',
+                'Content-Type': 'application/json'
+            })
+
+            # 设置请求超时和重试
+            baishan_sess.timeout = (30, 180)  # 连接超时10秒，读取超时60秒
+
+            payload = {
+                'model': self.ollama_model,
+                "messages": [{"role": "user","content" : prompt}],
+                'stream': False,
+                'temperature': 0.7,
+                'top_p': 0.9
+            }
+            response = baishan_sess.post(
+                self.api_endpoint,
+                json=payload,
+                timeout=60
             )
-            
-            # Parse response to get field indices
-            content = response['message']['content'].strip()
+            if response.status_code == 200:
+                response_data = response.json()
+                if 'choices' in response_data and len(response_data['choices']) > 0:
+                    message = response_data['choices'][0].get('message', {})
+                    content = message.get('content', '')
+            else:
+                logger.warning(f"⚠️ API call failed: {response.status_code}")
+                return None
             logger.info(f"📊 STEP 1 RESPONSE: {content}")
-            
+
             # Extract indices from response (e.g., [0, 1, 4] or 0, 1, 4)
             import re
             indices = []
-            
+
             # Try to find indices in square brackets
             bracket_match = re.search(r'\[([0-9,\s]+)\]', content)
             if bracket_match:
@@ -2406,20 +2471,20 @@ RESPONSE FORMAT:
                 # Try to find individual numbers
                 numbers = re.findall(r'\b(\d+)\b', content)
                 indices = [int(x) for x in numbers if int(x) < len(data_fields[:30])]
-            
+
             # Get selected fields by index
             selected_fields = []
             for idx in indices:
                 if 0 <= idx < len(data_fields[:30]):
                     selected_fields.append(data_fields[idx])
-            
+
             logger.info(f"📊 STEP 1 COMPLETE: Selected {len(selected_fields)} fields: {[f['id'] for f in selected_fields]}")
             return selected_fields
-            
+
         except Exception as e:
             logger.error(f"❌ STEP 1 FAILED: {e}")
             return []
-    
+
     def _choose_operators_step_with_exploitation(self, region: str, selected_fields: List[Dict], template_index: int) -> List[Dict]:
         """Choose operators with weighted exploitation hook - can use successful template operators"""
         # 30% chance to use exploitation from successful templates
@@ -2432,19 +2497,19 @@ RESPONSE FORMAT:
                     # Use Sharpe ratio as the weight (higher Sharpe = higher weight)
                     weight = max(template.get('sharpe', 0), 0.1)  # Minimum weight of 0.1
                     performance_weights.append(weight)
-                
+
                 # Weighted random selection for one template
                 total_weight = sum(performance_weights)
                 probabilities = [w / total_weight for w in performance_weights]
                 selected_idx = random.choices(range(len(successful_templates)), weights=probabilities)[0]
                 template_to_exploit = successful_templates[selected_idx]
-                
+
                 logger.info(f"🎯 EXPLOITATION HOOK: Using operators from template (Sharpe: {template_to_exploit.get('sharpe', 0):.3f}, Weight: {probabilities[selected_idx]:.3f})")
-                
+
                 # Extract operators from the successful template
                 template_text = template_to_exploit.get('template', '')
                 exploited_operators = self.extract_operators_from_template(template_text)
-                
+
                 if exploited_operators:
                     # Convert to operator dicts for compatibility
                     operator_dicts = []
@@ -2454,27 +2519,27 @@ RESPONSE FORMAT:
                             if op['name'] == op_name:
                                 operator_dicts.append(op)
                                 break
-                    
+
                     if operator_dicts:
                         logger.info(f"🎯 EXPLOITATION HOOK: Using {len(operator_dicts)} operators from successful template")
                         return operator_dicts
-        
+
         # Fall back to normal operator selection
         return self._choose_operators_step(region, selected_fields)
-    
+
     def _choose_operators_step(self, region: str, selected_fields: List[Dict]) -> List[Dict]:
-        """Step 2: Let Ollama choose operators based on selected fields"""
+        """Step 2: Let Remote choose operators based on selected fields"""
         logger.info(f"⚙️ STEP 2: Choosing operators for {len(selected_fields)} fields")
-        
+
         # Analyze field types for logging purposes only
         vector_fields = [f for f in selected_fields if f.get('type') == 'VECTOR']
         matrix_fields = [f for f in selected_fields if f.get('type') == 'MATRIX']
-        
+
         logger.info(f"📊 FIELD ANALYSIS: {len(vector_fields)} VECTOR, {len(matrix_fields)} MATRIX fields")
-        
+
         # Allow ALL operators - we'll handle field compatibility later during template validation
         compatible_operators = self.operators.copy()
-        
+
         # CRITICAL: Filter out blacklisted operators
         if self.operator_blacklist:
             original_count = len(compatible_operators)
@@ -2483,21 +2548,21 @@ RESPONSE FORMAT:
             if original_count != filtered_count:
                 logger.info(f"🚫 BLACKLIST FILTER: Removed {original_count - filtered_count} blacklisted operators")
                 logger.info(f"🚫 BLACKLISTED OPERATORS: {list(self.operator_blacklist)}")
-        
+
         if not compatible_operators:
             logger.warning(f"⚠️ NO COMPATIBLE OPERATORS: All operators are blacklisted or incompatible")
             return []
-        
+
         # Create operator selection prompt with indexed list
         # Randomly select 15 operators for variety
         import random
         selected_operators = random.sample(compatible_operators, min(15, len(compatible_operators)))
         logger.info(f"🎲 RANDOM OPERATOR SELECTION: {[op['name'] for op in selected_operators]}")
-        
+
         operators_desc = []
         for i, op in enumerate(selected_operators):
             operators_desc.append(f"[{i}] {op['name']}: {op['description']}")
-        
+
         prompt = f"""
 ⚙️ OPERATOR SELECTION FOR {region.upper()}
 
@@ -2520,23 +2585,44 @@ INSTRUCTIONS:
 RESPONSE FORMAT:
 [0, 1, 4]
 """
-        
+
         try:
-            import ollama
-            response = ollama.chat(
-                model=self.ollama_model,
-                messages=[{'role': 'user', 'content': prompt}],
-                options={'temperature': 0.7, 'top_p': 0.9}
+            # 创建新的会话用于白山API调用
+            baishan_sess = requests.Session()
+            baishan_sess.headers.update({
+                'Authorization': f'Bearer {self.api_key}',
+                'Content-Type': 'application/json'
+            })
+
+            # 设置请求超时和重试
+            baishan_sess.timeout = (30, 180)  # 连接超时10秒，读取超时60秒
+
+            payload = {
+                'model': self.ollama_model,
+                "messages": [{"role": "user","content" : prompt}],
+                'stream': False,
+                'temperature': 0.7,
+                'top_p': 0.9
+            }
+            response = baishan_sess.post(
+                self.api_endpoint,
+                json=payload,
+                timeout=60
             )
-            
-            # Parse response to get operator indices
-            content = response['message']['content'].strip()
+            if response.status_code == 200:
+                response_data = response.json()
+                if 'choices' in response_data and len(response_data['choices']) > 0:
+                    message = response_data['choices'][0].get('message', {})
+                    content = message.get('content', '')
+            else:
+                logger.warning(f"⚠️ API call failed: {response.status_code}")
+                return None
             logger.info(f"⚙️ STEP 2 RESPONSE: {content}")
-            
+
             # Extract indices from response (e.g., [0, 1, 4] or 0, 1, 4)
             import re
             indices = []
-            
+
             # Try to find indices in square brackets
             bracket_match = re.search(r'\[([0-9,\s]+)\]', content)
             if bracket_match:
@@ -2548,26 +2634,26 @@ RESPONSE FORMAT:
                 numbers = re.findall(r'\b(\d+)\b', content)
                 indices = [int(x) for x in numbers if int(x) < len(selected_operators)]
                 logger.info(f"🔍 PARSED NUMBER INDICES: {indices}")
-            
+
             logger.info(f"🔍 FINAL INDICES: {indices}")
-            
+
             # Get selected operators by index from the randomly selected operators
             final_selected_operators = []
             for idx in indices:
                 if 0 <= idx < len(selected_operators):
                     final_selected_operators.append(selected_operators[idx])
-            
+
             logger.info(f"⚙️ STEP 2 COMPLETE: Selected {len(final_selected_operators)} operators: {[op['name'] for op in final_selected_operators]}")
             return final_selected_operators
-            
+
         except Exception as e:
             logger.error(f"❌ STEP 2 FAILED: {e}")
             return []
-    
+
     def _build_template_step(self, region: str, selected_fields: List[Dict], selected_operators: List[Dict]) -> str:
-        """Step 3: Let Ollama build the template using selected fields and operators"""
+        """Step 3: Let Remote build the template using selected fields and operators"""
         logger.info(f"🔨 STEP 3: Building template with {len(selected_fields)} fields and {len(selected_operators)} operators")
-        
+
         # CRITICAL: Validate that all selected fields are region-specific
         cross_region_fields = []
         for field in selected_fields:
@@ -2576,33 +2662,33 @@ RESPONSE FORMAT:
                 cross_region_fields.append(field)
                 logger.error(f"🚨 CROSS-REGION FIELD IN TEMPLATE: {field.get('id', 'UNKNOWN')} from {field_region} used in {region}")
                 logger.error(f"🚨 This will cause 'unknown variable' errors in simulation!")
-        
+
         if cross_region_fields:
             logger.warning(f"🔄 CROSS-REGION CONTAMINATION DETECTED: Found {len(cross_region_fields)} cross-region fields")
             logger.warning(f"🔄 Cross-region fields: {[f.get('id', 'UNKNOWN') for f in cross_region_fields]}")
             logger.info(f"🔄 REGENERATING TEMPLATE: Using correct region {region} and optimal delay")
-            
+
             # Get fresh fields for the target region with optimal delay
             optimal_delay = self.select_optimal_delay(region)
             fresh_fields = self.get_data_fields_for_region(region, optimal_delay)
-            
+
             if not fresh_fields:
                 logger.error(f"❌ NO FRESH FIELDS: Cannot regenerate template for {region}")
                 return None
-            
+
             # Filter out any remaining cross-region fields
             region_specific_fields = [f for f in fresh_fields if f.get('region', '') == region]
-            
+
             if len(region_specific_fields) == 0:
                 logger.error(f"❌ NO REGION-SPECIFIC FIELDS: All fresh fields are cross-region for {region}")
                 return None
-            
+
             logger.info(f"✅ REGENERATION: Using {len(region_specific_fields)} region-specific fields for {region}")
-            
+
             # Update selected_fields with region-specific fields
             selected_fields = region_specific_fields[:len(selected_fields)]  # Keep same count
             logger.info(f"🔄 REGENERATED FIELDS: {[f['id'] for f in selected_fields]}")
-        
+
         # Create template building prompt
         fields_info = []
         for field in selected_fields:
@@ -2611,19 +2697,19 @@ RESPONSE FORMAT:
             compatible_ops = self._get_compatible_operators_for_field_type(field_type)
             field_type_info = f"{field_type} (use: {', '.join(compatible_ops[:10])})"  # Show first 10 operators
             fields_info.append(f"- {field['id']}: {field.get('description', 'No description')} [{field_type_info}]")
-        
+
         operators_info = []
         for op in selected_operators:
             definition = op.get('definition', 'No definition available')
             operators_info.append(f"- {op['name']}: {op['description']} | Syntax: {definition}")
-        
+
         # 60% real examples, 40% personas - randomly choose inspiration type
         import random
         use_real_examples = random.random() < 0.6
-        
+
         # Track persona usage for alpha tracking
         current_persona = None
-        
+
         if use_real_examples:
             # 60% chance: Use historical alpha examples
             historical_alphas = self._select_historical_alphas(3)
@@ -2634,7 +2720,7 @@ RESPONSE FORMAT:
                     status_emoji = "✅" if alpha['status'] == 'SUBMITTED' else "📝" if alpha['status'] == 'UNSUBMITTED' else "❌"
                     historical_examples += f"{i}. {alpha['expression']} {status_emoji} (Sharpe: {alpha['sharpe']:.2f}, Fitness: {alpha['fitness']:.2f}, Region: {alpha['region']}, Status: {alpha['status']})\n"
                 historical_examples += "\nUse these as inspiration but create your own unique expression using the selected fields and operators.\n"
-            
+
             persona_prompt = ""  # No persona when using real examples
             current_persona = "historical_examples"  # Track that we used historical examples
             logger.info(f"📚 HISTORICAL ALPHAS: {historical_alphas}")
@@ -2646,10 +2732,10 @@ RESPONSE FORMAT:
             historical_examples = ""  # No historical examples when using personas
             current_persona = persona.get('id', persona.get('name', 'unknown'))  # Track persona ID
             logger.info(f"🎭 USING PERSONA: {persona['name']} - {persona['style']}")
-        
+
         # Store current persona for alpha tracking
         self.current_persona = current_persona
-        
+
         prompt = f"""
 🔨 ALPHA EXPRESSION BUILDER FOR {region.upper()}
 
@@ -2678,18 +2764,40 @@ CRITICAL INSTRUCTIONS:
 
 RESPONSE FORMAT (return only the expression, no prefixes):
 """
-        
-        try:
-            import ollama
-            response = ollama.chat(
-                model=self.ollama_model,
-                messages=[{'role': 'user', 'content': prompt}],
-                options={'temperature': 0.5, 'top_p': 0.9}
-            )
-            
-            template = response['message']['content'].strip()
 
-            # Clean up any SQL blocks or markdown that Ollama might generate
+        try:
+            # 创建新的会话用于白山API调用
+            baishan_sess = requests.Session()
+            baishan_sess.headers.update({
+                'Authorization': f'Bearer {self.api_key}',
+                'Content-Type': 'application/json'
+            })
+
+            # 设置请求超时和重试
+            baishan_sess.timeout = (30, 180)  # 连接超时10秒，读取超时60秒
+
+            payload = {
+                'model': self.ollama_model,
+                "messages": [{"role": "user","content" : prompt}],
+                'stream': False,
+                'temperature': 0.5,
+                'top_p': 0.9
+            }
+            response = baishan_sess.post(
+                self.api_endpoint,
+                json=payload,
+                timeout=60
+            )
+            if response.status_code == 200:
+                response_data = response.json()
+                if 'choices' in response_data and len(response_data['choices']) > 0:
+                    message = response_data['choices'][0].get('message', {})
+                    template = message.get('content', '')
+            else:
+                logger.warning(f"⚠️ API call failed: {response.status_code}")
+                return None
+
+            # Clean up any SQL blocks or markdown that Remote might generate
             if '```' in template:
                 # Extract content between code blocks
                 import re
@@ -2706,7 +2814,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             if template.startswith('math expression'):
                 template = template.split('math expression')[1].strip()
 
-            
+
 
             # Remove any field descriptions or explanations
             lines = template.split('\n')
@@ -2714,48 +2822,48 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             for line in lines:
                 line = line.strip()
                 # Skip lines that look like descriptions or explanations
-                if (line.startswith('(') and line.endswith(')') and 
+                if (line.startswith('(') and line.endswith(')') and
                     ('SELECTED' in line or 'OPERATORS' in line or 'FIELDS' in line)):
                     continue
                 # Skip empty lines and description lines
                 if line and not line.startswith('-') and not line.startswith('*'):
                     alpha_lines.append(line)
-            
+
             if alpha_lines:
                 template = ' '.join(alpha_lines)
-            
+
             # Remove any "alpha_expression_here" placeholder text
             template = template.replace('alpha_expression_here', '').strip()
-            
+
             # Remove "plaintext" prefix and any following whitespace
             if template.startswith('plaintext'):
                 template = template.replace('plaintext', '', 1).strip()
                 logger.info(f"🔧 REMOVED PLAINTEXT PREFIX: {template}")
-            
+
             # Clean up any extra whitespace
             template = ' '.join(template.split())
-            
+
             logger.info(f"🔨 STEP 3 COMPLETE: Built template: {template}")
             return template
-            
+
         except Exception as e:
             logger.error(f"❌ STEP 3 FAILED: {e}")
             return ""
-    
+
     def _validate_template_step(self, template: str, region: str, delay: int = None) -> Tuple[bool, str]:
         """Step 4: Validate the built template"""
         logger.info(f"✅ STEP 4: Validating template: {template}")
         logger.info(f"📝 Template details: length={len(template)}, region={region}, delay={delay}")
-        
+
         # If delay is None, use optimal delay
         if delay is None:
             delay = self.select_optimal_delay(region)
             logger.info(f"🔧 DELAY SYNC: Using optimal delay {delay} for validation")
-        
+
         # Get valid fields for validation
         data_fields = self.get_data_fields_for_region(region, delay)
         valid_fields = [field['id'] for field in data_fields] if data_fields else []
-        
+
         # NEW: Check for non-vec_* operators and replace VECTOR fields with MATRIX fields if found
         if self._has_non_vec_operators(template):
             logger.info(f"🔧 NON-VEC OPERATORS DETECTED: Replacing VECTOR fields with MATRIX fields")
@@ -2763,20 +2871,20 @@ RESPONSE FORMAT (return only the expression, no prefixes):
         else:
             # Fix vector field issues with region-specific fields
             fixed_template = self._fix_vector_field_issues(template, region, delay)
-            
+
             # Check if there are still incompatible operators with VECTOR fields
             if self._has_incompatible_vector_operators(fixed_template, region, delay):
-                logger.warning(f"🚨 INCOMPATIBLE OPERATORS DETECTED: Sending back to Ollama for field replacement")
-                # Send back to Ollama for field replacement
+                logger.warning(f"🚨 INCOMPATIBLE OPERATORS DETECTED: Sending back to Remote for field replacement")
+                # Send back to Remote for field replacement
                 fixed_template = self._ollama_field_replacement(fixed_template, region, delay)
-        
+
         # Track this template
         self._track_recent_template(fixed_template)
-        
+
         logger.info(f"✅ STEP 4 COMPLETE: Template validated successfully")
         logger.info(f"🔧 FIXED TEMPLATE: {fixed_template}")
         return True, fixed_template
-  
+
     def _get_market_context(self, region: str) -> str:
         """ULTRA-ENHANCED market context for maximum alpha generation success"""
         contexts = {
@@ -2787,20 +2895,20 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             'CHN': 'Chinese equity markets - Regulatory and currency controls, state intervention, growth vs value dynamics'
         }
         return contexts.get(region, 'General equity markets with diverse opportunities')
-    
+
     def _prioritize_fields(self, data_fields: List[Dict]) -> List[Dict]:
         """Prioritize fields using dynamic strategy based on elite template discoveries"""
         # Update field strategy before prioritizing
         self._update_field_strategy()
-        
+
         def field_score(field):
             pyramid_mult = field.get('pyramidMultiplier', 1.0)
             user_count = field.get('userCount', 0)
             alpha_count = field.get('alphaCount', 0)
-            
+
             # Get current strategy weights
             weights = self.field_strategy_weights[self.field_strategy_mode]
-            
+
             # Calculate random exploration component (favors diverse field usage)
             if user_count == 0 and alpha_count == 0:
                 # Completely unused - high random score
@@ -2817,7 +2925,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             else:
                 # Overused - minimal random score
                 random_score = 0.1
-            
+
             # Calculate rare field component (favors undiscovered fields)
             if user_count == 0 and alpha_count == 0:
                 # Completely unused - maximum rare score
@@ -2837,29 +2945,29 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             else:
                 # Overused - minimal rare score
                 rare_score = 0.1
-            
+
             # Apply strategy weights
-            strategy_score = (weights['random'] * random_score + 
+            strategy_score = (weights['random'] * random_score +
                             weights['rare'] * rare_score)
-            
+
             # Add pyramid multiplier as base score
             total_score = pyramid_mult + strategy_score
-            
+
             # Apply penalty for overused fields
             if user_count > 500 or alpha_count > 1000:
                 total_score -= 2.0
-            
+
             return total_score
-        
+
         # Sort by score (higher is better)
         prioritized = sorted(data_fields, key=field_score, reverse=True)
-        
+
         # Log strategy information
         weights = self.field_strategy_weights[self.field_strategy_mode]
         logger.info(f"🎯 DYNAMIC FIELD STRATEGY: {self.field_strategy_mode.upper()}")
         logger.info(f"🎯 STRATEGY WEIGHTS: Random={weights['random']:.1%}, Rare={weights['rare']:.1%}")
         logger.info(f"🎯 ELITE STATUS: Found {self.elite_templates_found} elites, mode based on discoveries")
-        
+
         logger.info(f"🔍 DYNAMIC FIELD PRIORITIZATION: Top 10 fields by strategy score:")
         for i, field in enumerate(prioritized[:10]):
             pyramid_mult = field.get('pyramidMultiplier', 1.0)
@@ -2868,9 +2976,9 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             score = field_score(field)
             status = "UNUSED" if user_count == 0 and alpha_count == 0 else "BARELY_USED" if user_count <= 2 and alpha_count <= 5 else "OVERUSED" if user_count > 500 or alpha_count > 1000 else "MODERATE"
             logger.info(f"   {i+1}. {field['id']} (score: {score:.3f}, pyramid: {pyramid_mult}, users: {user_count}, alphas: {alpha_count}) [{status}]")
-        
+
         return prioritized
-    
+
     def _find_undiscovered_gems(self, data_fields: List[Dict], max_fields: int = 20) -> List[Dict]:
         """Find the most undiscovered fields (lowest usage) for maximum alpha potential"""
         # Filter for truly undiscovered fields
@@ -2878,14 +2986,14 @@ RESPONSE FORMAT (return only the expression, no prefixes):
         for field in data_fields:
             user_count = field.get('userCount', 0)
             alpha_count = field.get('alphaCount', 0)
-            
+
             # Only include fields with very low usage
             if user_count <= 5 and alpha_count <= 10:
                 undiscovered.append(field)
-        
+
         # Sort by pyramid multiplier (highest first) among undiscovered fields
         undiscovered.sort(key=lambda x: x.get('pyramidMultiplier', 1.0), reverse=True)
-        
+
         logger.info(f"💎 UNDISCOVERED GEMS: Found {len(undiscovered)} truly undiscovered fields")
         if undiscovered:
             logger.info(f"💎 TOP UNDISCOVERED GEMS:")
@@ -2894,53 +3002,53 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 alphas = field.get('alphaCount', 0)
                 pyramid = field.get('pyramidMultiplier', 1.0)
                 logger.info(f"   {i+1}. {field['id']} (pyramid: {pyramid}, users: {users}, alphas: {alphas})")
-        
+
         return undiscovered[:max_fields]
-    
+
     def _create_gem_discovery_selection(self, data_fields: List[Dict], max_fields: int = 30) -> List[Dict]:
         """Create a dynamic selection based on elite template discoveries and time"""
         # Update field strategy before selection
         self._update_field_strategy()
-        
+
         # Get current strategy weights
         weights = self.field_strategy_weights[self.field_strategy_mode]
-        
+
         # Categorize fields by usage levels
         undiscovered_gems = []      # Very low usage (users <= 5, alphas <= 10)
         moderate_fields = []       # Moderate usage (users 6-50, alphas 11-100)
         popular_fields = []        # High usage (users > 50, alphas > 100)
-        
+
         for field in data_fields:
             user_count = field.get('userCount', 0)
             alpha_count = field.get('alphaCount', 0)
-            
+
             if user_count <= 5 and alpha_count <= 10:
                 undiscovered_gems.append(field)
             elif user_count <= 50 and alpha_count <= 100:
                 moderate_fields.append(field)
             else:
                 popular_fields.append(field)
-        
+
         logger.info(f"🎯 DYNAMIC GEM DISCOVERY ANALYSIS:")
         logger.info(f"🎯 STRATEGY: {self.field_strategy_mode.upper()} (Random: {weights['random']:.1%}, Rare: {weights['rare']:.1%})")
         logger.info(f"   Undiscovered gems: {len(undiscovered_gems)} (users ≤5, alphas ≤10)")
         logger.info(f"   Moderate fields: {len(moderate_fields)} (users 6-50, alphas 11-100)")
         logger.info(f"   Popular fields: {len(popular_fields)} (users >50, alphas >100)")
-        
+
         # Dynamic selection based on strategy weights
         selected_fields = []
-        
+
         # Calculate field counts based on strategy weights
         gems_count = min(len(undiscovered_gems), int(max_fields * weights['rare']))
         random_count = min(len(moderate_fields) + len(popular_fields), int(max_fields * weights['random']))
-        
+
         # Add undiscovered gems (rare-focused component)
         if gems_count > 0:
             # Sort gems by pyramid multiplier (highest first)
             undiscovered_gems.sort(key=lambda x: x.get('pyramidMultiplier', 1.0), reverse=True)
             selected_fields.extend(undiscovered_gems[:gems_count])
             logger.info(f"💎 Added {gems_count} undiscovered gems (rare component)")
-        
+
         # Add random exploration fields (random component)
         if random_count > 0:
             # Combine moderate and popular fields for random exploration
@@ -2951,7 +3059,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             random.shuffle(random_fields[:min(len(random_fields), random_count * 2)])
             selected_fields.extend(random_fields[:random_count])
             logger.info(f"🎲 Added {random_count} random exploration fields")
-        
+
         # Fill remaining slots with best available fields
         if len(selected_fields) < max_fields:
             remaining = max_fields - len(selected_fields)
@@ -2963,15 +3071,15 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             available_fields.sort(key=lambda x: x.get('pyramidMultiplier', 1.0), reverse=True)
             selected_fields.extend(available_fields[:remaining])
             logger.info(f"🔧 Added {min(remaining, len(available_fields))} additional fields for completeness")
-        
+
         # Shuffle the final selection to create interesting combinations
         random.shuffle(selected_fields)
-        
+
         # Log the final selection
         logger.info(f"🎯 DYNAMIC FIELD SELECTION: {len(selected_fields)} fields")
         logger.info(f"   Strategy: {self.field_strategy_mode} (Random: {weights['random']:.1%}, Rare: {weights['rare']:.1%})")
         logger.info(f"   Composition: {gems_count} gems + {random_count} random + {len(selected_fields) - gems_count - random_count} additional")
-        
+
         # Show top selections
         for i, field in enumerate(selected_fields[:10]):
             users = field.get('userCount', 0)
@@ -2979,17 +3087,17 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             pyramid = field.get('pyramidMultiplier', 1.0)
             category = "GEM" if users <= 5 and alphas <= 10 else "MODERATE" if users <= 50 and alphas <= 100 else "POPULAR"
             logger.info(f"   {i+1}. {field['id']} [{category}] (pyramid: {pyramid}, users: {users}, alphas: {alphas})")
-        
+
         return selected_fields[:max_fields]
-    
+
     def get_field_strategy_status(self) -> Dict:
         """Get current field strategy status for monitoring and debugging"""
         current_time = time.time()
         time_since_last_elite = current_time - self.last_elite_discovery_time if self.last_elite_discovery_time > 0 else float('inf')
         time_since_start = current_time - self.field_strategy_start_time
-        
+
         weights = self.field_strategy_weights[self.field_strategy_mode]
-        
+
         return {
             'strategy_mode': self.field_strategy_mode,
             'elite_templates_found': self.elite_templates_found,
@@ -3002,7 +3110,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             'should_switch_to_rare': self.elite_templates_found >= self.elite_discovery_threshold,
             'should_switch_to_random': time_since_last_elite > self.time_decay_threshold and time_since_start > self.time_decay_threshold
         }
-    
+
     def _load_operator_compatibility(self) -> Dict:
         """Load operator compatibility data from file"""
         try:
@@ -3027,7 +3135,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 'total_failures': 0,
                 'total_fixes': 0
             }
-    
+
     def _save_operator_compatibility(self):
         """Save operator compatibility data to file"""
         try:
@@ -3037,7 +3145,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             logger.info(f"💾 Saved operator compatibility data: {len(self.operator_compatibility['operators'])} operators tracked")
         except Exception as e:
             logger.error(f"❌ Failed to save operator compatibility: {e}")
-    
+
     def _load_blacklist_from_disk(self):
         """Load blacklist from disk for persistence"""
         try:
@@ -3061,21 +3169,21 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             self.operator_blacklist_timestamps = {}
             self.operator_blacklist_reasons = {}
             self.successful_simulations_since_blacklist = 0
-    
+
     def _load_blacklist_from_disk(self):
         """Load operator blacklist from disk"""
         try:
             if os.path.exists(self.blacklist_file):
                 with open(self.blacklist_file, "r") as f:
                     data = json.load(f)
-                
+
                 # Load blacklisted operators
                 self.operator_blacklist = set(data.get("blacklisted_operators", []))
                 self.operator_usage_count = data.get("usage_count", {})
                 self.operator_blacklist_timestamps = data.get("blacklist_timestamps", {})
                 self.operator_blacklist_reasons = data.get("blacklist_reasons", {})
                 self.successful_simulations_since_blacklist = data.get("successful_simulations", 0)
-                
+
                 logger.info(f"📁 LOADED BLACKLIST: {len(self.operator_blacklist)} operators blacklisted")
                 if self.operator_blacklist:
                     logger.info(f"🚫 BLACKLISTED OPERATORS: {list(self.operator_blacklist)}")
@@ -3092,7 +3200,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             self.operator_blacklist_timestamps = {}
             self.operator_blacklist_reasons = {}
             self.successful_simulations_since_blacklist = 0
-    
+
     def _save_blacklist_to_disk(self):
         """Save blacklist to disk for persistence"""
         try:
@@ -3109,7 +3217,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             logger.info(f"💾 SAVED BLACKLIST: {len(self.operator_blacklist)} operators blacklisted")
         except Exception as e:
             logger.error(f"Failed to save blacklist to disk: {e}")
-    
+
     def _add_to_blacklist(self, operator_name: str, reason: str = ""):
         """Add operator to blacklist and save to disk"""
         self.operator_blacklist.add(operator_name)
@@ -3117,25 +3225,25 @@ RESPONSE FORMAT (return only the expression, no prefixes):
         self.operator_blacklist_reasons[operator_name] = reason
         logger.warning(f"🚫 BLACKLISTED: {operator_name} - {reason}")
         self._save_blacklist_to_disk()
-    
+
     def _is_operator_blacklisted(self, operator_name: str) -> bool:
         """Check if operator is blacklisted"""
         return operator_name in self.operator_blacklist
-    
+
     def _check_blacklist_release_conditions(self):
         """Check if any blacklisted operators should be released"""
         current_time = time.time()
         operators_to_release = []
-        
+
         # Check time-based release (10 minutes)
         for operator in list(self.operator_blacklist):
             if operator in self.operator_blacklist_timestamps:
                 blacklist_time = self.operator_blacklist_timestamps[operator]
                 hours_blacklisted = (current_time - blacklist_time) / 3600
-                
+
                 if hours_blacklisted >= self.blacklist_timeout_hours:
                     operators_to_release.append((operator, f"Time-based release ({hours_blacklisted*60:.1f} minutes)"))
-        
+
         # Check success-based release (10 successful simulations) - RELEASE ALL
         if self.successful_simulations_since_blacklist >= self.blacklist_release_threshold:
             blacklisted_operators = list(self.operator_blacklist)
@@ -3143,15 +3251,15 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 # Release ALL blacklisted operators
                 for operator in blacklisted_operators:
                     operators_to_release.append((operator, f"Success-based release (ALL - {self.successful_simulations_since_blacklist} successes)"))
-                
+
                 # Reset the success counter after releasing all
                 self.successful_simulations_since_blacklist = 0
                 logger.info(f"🔄 FULL RELEASE: Released ALL {len(blacklisted_operators)} blacklisted operators after {self.blacklist_release_threshold} successful simulations")
-        
+
         # Release operators
         for operator, reason in operators_to_release:
             self._release_from_blacklist(operator, reason)
-    
+
     def _release_from_blacklist(self, operator_name: str, reason: str = ""):
         """Release operator from blacklist"""
         if operator_name in self.operator_blacklist:
@@ -3167,15 +3275,15 @@ RESPONSE FORMAT (return only the expression, no prefixes):
 
             logger.info(f"🔄 UNBLACKLISTED: {operator_name} - {reason}")
             self._save_blacklist_to_disk()
-    
+
     def _update_successful_simulation_count(self):
         """Update successful simulation count for blacklist release"""
         self.successful_simulations_since_blacklist += 1
         logger.info(f"📈 SUCCESS COUNT: {self.successful_simulations_since_blacklist} successful simulations since last blacklist")
-        
+
         # Check if we should release any operators
         self._check_blacklist_release_conditions()
-    
+
     def _get_blacklist_status(self):
         """Get current blacklist status for debugging"""
         current_time = time.time()
@@ -3184,7 +3292,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             "successful_simulations": self.successful_simulations_since_blacklist,
             "operators": {}
         }
-        
+
         for operator in self.operator_blacklist:
             if operator in self.operator_blacklist_timestamps:
                 blacklist_time = self.operator_blacklist_timestamps[operator]
@@ -3195,9 +3303,9 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                     "can_release_time": hours_blacklisted >= self.blacklist_timeout_hours,
                     "can_release_success": self.successful_simulations_since_blacklist >= self.blacklist_release_threshold
                 }
-        
+
         return status
-    
+
     def debug_blacklist_status(self):
         """Debug method to show current blacklist status"""
         status = self._get_blacklist_status()
@@ -3206,15 +3314,15 @@ RESPONSE FORMAT (return only the expression, no prefixes):
         logger.info(f"   Successful simulations: {status['successful_simulations']}")
         logger.info(f"   Release threshold: {self.blacklist_release_threshold} (FULL release)")
         logger.info(f"   Timeout: {self.blacklist_timeout_hours*60:.1f} minutes (10 minutes)")
-        
+
         if status['operators']:
             logger.info(f"   Blacklisted operators:")
             for op, info in status['operators'].items():
                 logger.info(f"     {op}: {info['minutes_blacklisted']:.1f}min, reason='{info['reason']}', "
                           f"can_release_time={info['can_release_time']}, can_release_success={info['can_release_success']}")
-        
+
         return status
-    
+
     def _learn_operator_failure(self, operator_name: str, error_message: str, template: str):
         """Learn from operator failures and update compatibility knowledge"""
         if operator_name not in self.operator_compatibility['operators']:
@@ -3226,26 +3334,26 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 'workarounds': [],
                 'compatibility_score': 0.5  # Start neutral
             }
-        
+
         op_data = self.operator_compatibility['operators'][operator_name]
         op_data['failures'] += 1
         op_data['last_failure'] = time.time()
         self.operator_compatibility['total_failures'] += 1
-        
+
         # Track error types
         error_type = self._classify_error(error_message)
         if error_type not in op_data['error_types']:
             op_data['error_types'][error_type] = 0
         op_data['error_types'][error_type] += 1
-        
+
         # Update compatibility score (lower = more problematic)
         op_data['compatibility_score'] = op_data['successes'] / (op_data['successes'] + op_data['failures'] + 1)
-        
+
         logger.info(f"🧠 LEARNED: {operator_name} failure - {error_type} (score: {op_data['compatibility_score']:.2f})")
-        
+
         # Save updated knowledge
         self._save_operator_compatibility()
-    
+
     def _learn_operator_success(self, operator_name: str, template: str):
         """Learn from operator successes"""
         if operator_name not in self.operator_compatibility['operators']:
@@ -3257,19 +3365,19 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 'workarounds': [],
                 'compatibility_score': 0.5
             }
-        
+
         op_data = self.operator_compatibility['operators'][operator_name]
         op_data['successes'] += 1
-        
+
         # Update compatibility score
         op_data['compatibility_score'] = op_data['successes'] / (op_data['successes'] + op_data['failures'] + 1)
-        
+
         logger.info(f"✅ LEARNED: {operator_name} success (score: {op_data['compatibility_score']:.2f})")
-    
+
     def _classify_error(self, error_message: str) -> str:
         """Classify error types for learning"""
         error_lower = error_message.lower()
-        
+
         if 'does not support event inputs' in error_lower:
             return 'event_inputs'
         elif 'invalid number of inputs' in error_lower:
@@ -3282,21 +3390,21 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             return 'operator_not_found'
         else:
             return 'other'
-    
+
     def _get_operator_workaround(self, operator_name: str, error_type: str) -> str:
         """Get workaround for operator based on learned failures"""
         if operator_name not in self.operator_compatibility['operators']:
             return None
-        
+
         op_data = self.operator_compatibility['operators'][operator_name]
-        
+
         # Check if we have a workaround for this error type
         for workaround in op_data['workarounds']:
             if workaround['error_type'] == error_type:
                 return workaround['solution']
-        
+
         return None
-    
+
     def _add_operator_workaround(self, operator_name: str, error_type: str, solution: str):
         """Add a new workaround for an operator"""
         if operator_name not in self.operator_compatibility['operators']:
@@ -3308,9 +3416,9 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 'workarounds': [],
                 'compatibility_score': 0.5
             }
-        
+
         op_data = self.operator_compatibility['operators'][operator_name]
-        
+
         # Add workaround if not already exists
         workaround_exists = any(w['error_type'] == error_type for w in op_data['workarounds'])
         if not workaround_exists:
@@ -3321,17 +3429,17 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             })
             logger.info(f"🔧 ADDED WORKAROUND: {operator_name} - {error_type} -> {solution}")
             self._save_operator_compatibility()
-    
+
     def _validate_ollama_template(self, template: str) -> Tuple[bool, str]:
         return True, template
-    
+
     def _fix_vector_field_issues(self, template: str, region: str = None, delay: int = None) -> str:
         """Use YES/NO decision for field replacement to avoid hallucination"""
         import re
-        
+
         # Get available MATRIX/REGULAR fields from the SPECIFIC region cache, sorted by usage
         available_fields = []
-        
+
         if region and delay is not None:
             # Use the specific region and delay
             cache_file = f"data_fields_cache_{region}_{delay}.json"
@@ -3342,13 +3450,13 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                         for field in fields_data:
                             if field.get('type') in ['REGULAR', 'MATRIX']:  # Only non-VECTOR fields
                                 available_fields.append(field)
-                    
+
                     # Sort by usage (lowest usage first) - prioritize underused fields
                     def get_usage_score(field):
                         user_count = field.get('userCount', 0)
                         alpha_count = field.get('alphaCount', 0)
                         return user_count + alpha_count
-                    
+
                     available_fields.sort(key=get_usage_score)
                     logger.info(f"🔧 REGION-SPECIFIC FIX: Using {len(available_fields)} replacement fields from {region} delay={delay} (sorted by usage)")
                 except Exception as e:
@@ -3356,12 +3464,12 @@ RESPONSE FORMAT (return only the expression, no prefixes):
         else:
             logger.warning(f"⚠️ No region/delay specified, skipping field replacement")
             return template
-        
+
         if not available_fields:
             logger.warning(f"⚠️ No replacement fields available for {region}")
             return template
-        
-        # Create prompt for Ollama to choose replacement fields
+
+        # Create prompt for Remote to choose replacement fields
         # Show first 20 underused MATRIX/REGULAR fields with usage info
         replacement_options = []
         for i, field in enumerate(available_fields[:20]):  # Show first 20 fields
@@ -3370,7 +3478,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             field_type = field.get('type', 'REGULAR')
             usage_info = f"users={user_count}, alphas={alpha_count}"
             replacement_options.append(f"[{i}] {field['id']}: {field.get('description', 'No description')} [{field_type}] [{usage_info}]")
-        
+
         prompt = f"""
 🔧 FIELD REPLACEMENT FOR {region.upper()}
 
@@ -3391,23 +3499,44 @@ INSTRUCTIONS:
 RESPONSE FORMAT:
 [0, 5]
 """
-        
+
         try:
-            import ollama
-            response = ollama.chat(
-                model=self.ollama_model,
-                messages=[{'role': 'user', 'content': prompt}],
-                options={'temperature': 0.3, 'top_p': 0.8}
+            # 创建新的会话用于白山API调用
+            baishan_sess = requests.Session()
+            baishan_sess.headers.update({
+                'Authorization': f'Bearer {self.api_key}',
+                'Content-Type': 'application/json'
+            })
+
+            # 设置请求超时和重试
+            baishan_sess.timeout = (30, 180)  # 连接超时10秒，读取超时60秒
+
+            payload = {
+                'model': self.ollama_model,
+                "messages": [{"role": "user","content" : prompt}],
+                'stream': False,
+                'temperature': 0.3,
+                'top_p': 0.8
+            }
+            response = baishan_sess.post(
+                self.api_endpoint,
+                json=payload,
+                timeout=60
             )
-            
-            # Parse Ollama's response to get field indices
-            content = response['message']['content'].strip()
+            if response.status_code == 200:
+                response_data = response.json()
+                if 'choices' in response_data and len(response_data['choices']) > 0:
+                    message = response_data['choices'][0].get('message', {})
+                    content = message.get('content', '')
+            else:
+                logger.warning(f"⚠️ API call failed: {response.status_code}")
+                return None
             logger.info(f"🔧 OLLAMA REPLACEMENT SELECTION: {content}")
-            
+
             # Extract indices from response (e.g., [0, 5] or 0, 5)
             import re
             indices = []
-            
+
             # Try to find indices in square brackets
             bracket_match = re.search(r'\[([0-9,\s]+)\]', content)
             if bracket_match:
@@ -3417,10 +3546,10 @@ RESPONSE FORMAT:
                 # Try to find individual numbers
                 numbers = re.findall(r'\b(\d+)\b', content)
                 indices = [int(x) for x in numbers if int(x) < len(available_fields[:20])]
-            
+
             if indices:
                 logger.info(f"🔧 OLLAMA SELECTED INDICES: {indices}")
-                
+
                 # Get field types to identify VECTOR fields
                 field_types = {}
                 cache_file = f"data_fields_cache_{region}_{delay}.json"
@@ -3432,11 +3561,11 @@ RESPONSE FORMAT:
                                 field_types[field['id']] = field.get('type', 'REGULAR')
                     except:
                         pass
-                
+
                 # Replace VECTOR fields with selected MATRIX/REGULAR fields
                 field_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\b'
                 all_words = re.findall(field_pattern, template)
-                
+
                 replacement_count = 0
                 for word in all_words:
                     if word in field_types and field_types[word] == 'VECTOR' and replacement_count < len(indices):
@@ -3444,22 +3573,22 @@ RESPONSE FORMAT:
                         template = template.replace(word, replacement_field)
                         logger.info(f"🔧 SMART REPLACEMENT: {word} -> {replacement_field} (index {indices[replacement_count]})")
                         replacement_count += 1
-                
+
                 if replacement_count == 0:
                     logger.warning(f"⚠️ NO VECTOR FIELD FOUND FOR REPLACEMENT")
             else:
                 logger.warning(f"⚠️ NO VALID INDICES FOUND: {content}, using original template")
-            
+
         except Exception as e:
             logger.error(f"❌ OLLAMA REPLACEMENT FAILED: {e}")
-            # Keep original template if Ollama fails
-        
+            # Keep original template if Remote fails
+
         return template
-    
+
     def _has_incompatible_vector_operators(self, template: str, region: str, delay: int) -> bool:
         """Check if template has incompatible operators with VECTOR fields"""
         import re
-        
+
         # Get field types from the specific region cache
         field_types = {}
         cache_file = f"data_fields_cache_{region}_{delay}.json"
@@ -3471,15 +3600,15 @@ RESPONSE FORMAT:
                         field_types[field['id']] = field.get('type', 'REGULAR')
             except:
                 return False
-        
+
         # Extract all field references from template
         field_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\b'
         all_words = re.findall(field_pattern, template)
-        
+
         # Check for incompatible operators with VECTOR fields
         incompatible_ops = ['normalize', 'quantile', 'rank', 'scale', 'winsorize', 'zscore']
         event_indicators = ['event', 'sentiment', 'news', 'novelty', 'relevance', 'confidence']
-        
+
         for word in all_words:
             if word in field_types:
                 field_type = field_types[word]
@@ -3492,11 +3621,11 @@ RESPONSE FORMAT:
                             if is_event_field:
                                 logger.warning(f"🚨 INCOMPATIBLE: {op}({word}) - event VECTOR field doesn't support {op}")
                                 return True
-        
+
         return False
-    
+
     def _ollama_field_replacement(self, template: str, region: str, delay: int) -> str:
-        """Send template back to Ollama for field replacement"""
+        """Send template back to Remote for field replacement"""
         # Get available fields from the specific region
         cache_file = f"data_fields_cache_{region}_{delay}.json"
         available_fields = []
@@ -3509,17 +3638,17 @@ RESPONSE FORMAT:
                             available_fields.append(field['id'])
             except:
                 pass
-        
+
         if not available_fields:
             logger.warning(f"⚠️ No replacement fields available for {region}")
             return template
-        
+
         # Create indexed list of available fields
         field_options = []
         for i, field in enumerate(available_fields[:30]):  # Show first 30 fields
             field_options.append(f"[{i}] {field}")
-        
-        # Create prompt for Ollama to decide if replacement is needed
+
+        # Create prompt for Remote to decide if replacement is needed
         prompt = f"""
 🔧 FIELD REPLACEMENT DECISION FOR {region.upper()}
 
@@ -3534,20 +3663,41 @@ QUESTION: Does this template need field replacement?
 
 RESPONSE FORMAT: Answer with only "YES" or "NO"
 """
-        
+
         try:
-            import ollama
-            response = ollama.chat(
-                model=self.ollama_model,
-                messages=[{'role': 'user', 'content': prompt}],
-                options={'temperature': 0.3, 'top_p': 0.8}
+            # 创建新的会话用于白山API调用
+            baishan_sess = requests.Session()
+            baishan_sess.headers.update({
+                'Authorization': f'Bearer {self.api_key}',
+                'Content-Type': 'application/json'
+            })
+
+            # 设置请求超时和重试
+            baishan_sess.timeout = (30, 180)  # 连接超时10秒，读取超时60秒
+
+            payload = {
+                'model': self.ollama_model,
+                "messages": [{"role": "user","content" : prompt}],
+                'stream': False,
+                'temperature': 0.3,
+                'top_p': 0.8
+            }
+            response = baishan_sess.post(
+                self.api_endpoint,
+                json=payload,
+                timeout=60
             )
-            
-            # Parse Ollama's response
-            content = response['message']['content'].strip().upper()
+            if response.status_code == 200:
+                response_data = response.json()
+                if 'choices' in response_data and len(response_data['choices']) > 0:
+                    message = response_data['choices'][0].get('message', {})
+                    content = message.get('content', '')
+            else:
+                logger.warning(f"⚠️ API call failed: {response.status_code}")
+                return None
             logger.info(f"🔧 OLLAMA REPLACEMENT DECISION: {content}")
-            
-            # Check if Ollama says YES or NO
+
+            # Check if Remote says YES or NO
             if "YES" in content:
                 logger.info(f"🔧 OLLAMA SAYS YES - Replacement needed, performing automatic replacement")
                 # Perform automatic replacement using available fields
@@ -3555,7 +3705,7 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                     import re
                     field_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\b'
                     all_words = re.findall(field_pattern, template)
-                    
+
                     # Get field types to identify VECTOR fields
                     field_types = {}
                     cache_file = f"data_fields_cache_{region}_{delay}.json"
@@ -3567,7 +3717,7 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                                     field_types[field['id']] = field.get('type', 'REGULAR')
                         except:
                             pass
-                    
+
                     # Replace first VECTOR field with first available MATRIX/REGULAR field
                     for word in all_words:
                         if word in field_types and field_types[word] == 'VECTOR':
@@ -3588,7 +3738,7 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
             else:
                 logger.warning(f"⚠️ UNKNOWN RESPONSE: {content}, using original template")
                 content = template
-            
+
             # Clean up the response
             if '```' in content:
                 code_blocks = re.findall(r'```(?:sql|python|javascript)?\n?(.*?)\n?```', content, re.DOTALL)
@@ -3596,21 +3746,21 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                     content = code_blocks[0].strip()
                 else:
                     content = content.replace('```sql', '').replace('```python', '').replace('```javascript', '').replace('```', '').strip()
-            
+
             # Remove any "plaintext" prefix
             if content.startswith('plaintext'):
                 content = content.replace('plaintext', '', 1).strip()
-            
+
             # Clean up extra whitespace
             content = ' '.join(content.split())
-            
+
             logger.info(f"🔧 OLLAMA REPLACEMENT RESULT: {content}")
             return content
-            
+
         except Exception as e:
             logger.error(f"❌ OLLAMA FIELD REPLACEMENT FAILED: {e}")
             return template
-    
+
     def _get_compatible_operators_for_field_type(self, field_type: str) -> List[str]:
         """Get all operators - field compatibility will be handled during validation"""
         # Return all operator names - field compatibility will be handled during template validation
@@ -3630,12 +3780,12 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
             except:
                 continue
         return 'REGULAR'  # Default to REGULAR if not found
-    
+
     def _get_matrix_field_suggestions(self, vector_field_id: str) -> List[str]:
         """Get MATRIX field suggestions for replacing VECTOR fields"""
         matrix_fields = []
         vector_prefix = vector_field_id.split('_')[0]  # Get prefix like 'anl4', 'anl10', etc.
-        
+
         for region in ['USA', 'GLB', 'EUR', 'ASI', 'CHN']:
             try:
                 cache_file = f"data_fields_cache_{region}_0.json"
@@ -3651,23 +3801,23 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                                     matrix_fields.append(field['id'])
             except:
                 continue
-        
+
         return matrix_fields[:5]  # Return top 5 suggestions
-    
+
     def _track_recent_template(self, template: str):
         """Track recently generated template to avoid repetition"""
         self.recent_templates.append(template)
         if len(self.recent_templates) > self.max_recent_templates:
             self.recent_templates.pop(0)  # Remove oldest template
-    
+
     def _get_recent_templates_warning(self) -> str:
         """Get warning about recent templates to avoid repetition"""
         if not self.recent_templates:
             return ""
-        
+
         recent_count = min(5, len(self.recent_templates))
         recent_examples = self.recent_templates[-recent_count:]
-        
+
         warning = f"""
 🚫 AVOID THESE RECENTLY GENERATED PATTERNS:
 {chr(10).join([f"- {template}" for template in recent_examples])}
@@ -3675,11 +3825,11 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
 🎯 GENERATE SOMETHING DIFFERENT: Create unique, innovative templates that don't repeat these patterns!
 """
         return warning
-    
+
     def _learn_from_simulation_failure(self, template: str, error_message: str):
         """Learn from simulation failures and update operator compatibility"""
         import re
-        
+
         # CRITICAL: Fix unknown variable errors by removing last digit
         if "unknown variable" in error_message.lower():
             fixed_template = self._fix_unknown_variable_retry(template, error_message)
@@ -3689,7 +3839,7 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                 logger.info(f"   Fixed: {fixed_template[:100]}...")
                 # TODO: Implement retry logic with fixed template
                 return
-        
+
         # Known operators that should be learned from
         known_operators = {
             'abs', 'add', 'and', 'bucket', 'days_from_last_change', 'densify', 'divide', 'equal', 'greater',
@@ -3704,40 +3854,40 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
             'ts_target_tvr_delta_limit', 'ts_zscore', 'vec_avg', 'vec_max', 'vec_min', 'vec_sum', 'vector_neut',
             'winsorize', 'zscore'
         }
-        
+
         # Extract operator names from the template
         operator_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\('
         operators_in_template = re.findall(operator_pattern, template)
-        
+
         # Filter to only include known operators (not data fields)
         valid_operators = [op for op in operators_in_template if op in known_operators]
-        
+
         # Classify the error
         error_type = self._classify_error(error_message)
-        
+
         # Learn from each valid operator in the template
         for operator_name in valid_operators:
             self._learn_operator_failure(operator_name, error_message, template)
-            
+
             # If it's an event input error, add a workaround
             if error_type == 'event_inputs':
                 self._add_operator_workaround(operator_name, 'event_inputs', 'vec_avg(FIELD)')
                 logger.info(f"🧠 LEARNED: {operator_name} needs vec_avg() wrapper for event inputs")
-        
+
         # Log any data fields that were mistakenly used as operators
         data_fields_used_as_operators = [op for op in operators_in_template if op not in known_operators]
         if data_fields_used_as_operators:
             logger.warning(f"⚠️ DATA FIELDS USED AS OPERATORS: {data_fields_used_as_operators}")
             logger.warning(f"   This indicates a template generation issue - data fields should not be used as operators")
-        
+
         # Update total fixes counter
         self.operator_compatibility['total_fixes'] += 1
         self._save_operator_compatibility()
-    
+
     def _learn_from_simulation_success(self, template: str):
         """Learn from simulation successes"""
         import re
-        
+
         # Known operators that should be learned from
         known_operators = {
             'abs', 'add', 'and', 'bucket', 'days_from_last_change', 'densify', 'divide', 'equal', 'greater',
@@ -3752,82 +3902,82 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
             'ts_target_tvr_delta_limit', 'ts_zscore', 'vec_avg', 'vec_max', 'vec_min', 'vec_sum', 'vector_neut',
             'winsorize', 'zscore'
         }
-        
+
         # Extract operator names from the template
         operator_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\('
         operators_in_template = re.findall(operator_pattern, template)
-        
+
         # Filter to only include known operators (not data fields)
         valid_operators = [op for op in operators_in_template if op in known_operators]
-        
+
         # Learn from each valid operator in the template
         for operator_name in valid_operators:
             self._learn_operator_success(operator_name, template)
-    
+
     def _has_arithmetic_operators(self, template: str) -> bool:
         """Check if template contains arithmetic operators (+, -, *, /)"""
         import re
-        
+
         # Look for arithmetic operators in the template
         arithmetic_pattern = r'[+\-*/]'
         return bool(re.search(arithmetic_pattern, template))
-    
+
     def _has_non_vec_operators(self, template: str) -> bool:
         """Check if template contains any non-vec_* operators that require matrix fields"""
         import re
-        
+
         # List of vec_* operators that are compatible with VECTOR fields
         vec_operators = {
             'vec_avg', 'vec_sum', 'vec_max', 'vec_min'
         }
-        
+
         # Extract all function calls from template
         function_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\('
         matches = re.findall(function_pattern, template)
-        
+
         # Check if any non-vec_* operators are present
         for match in matches:
             if not match.startswith('vec_') and match not in vec_operators:
                 logger.info(f"🔧 NON-VEC OPERATOR DETECTED: {match} - will replace VECTOR fields with MATRIX fields")
                 return True
-        
+
         # Also check for arithmetic operators
         arithmetic_pattern = r'[+\-*/]'
         if re.search(arithmetic_pattern, template):
             logger.info(f"🔧 ARITHMETIC OPERATORS DETECTED - will replace VECTOR fields with MATRIX fields")
             return True
-        
+
         return False
-    
+
     def _has_vec_operators(self, template: str) -> bool:
         """Check if template contains vec_* operators that require VECTOR fields"""
         import re
-        
+
         # List of vec_* operators that require VECTOR fields
         vec_operators = {
             'vec_avg', 'vec_sum', 'vec_max', 'vec_min'
         }
-        
+
         # Extract all function calls from template
         function_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\('
         matches = re.findall(function_pattern, template)
-        
+
         # Check if any vec_* operators are present
         for match in matches:
             if match in vec_operators:
                 logger.info(f"🔧 VEC OPERATOR DETECTED: {match} - will replace MATRIX fields with VECTOR fields")
                 return True
-        
+
         return False
-    
+
     def _replace_matrix_fields_with_vector_fields(self, template: str, region: str, delay: int = None) -> str:
         """Replace MATRIX fields with VECTOR fields when vec_* operators are present"""
         import re
-        
+
         # Get available VECTOR fields from the specific region cache
         vector_fields = []
         cache_file = f"data_fields_cache_{region}_{delay}.json"
-        
+
         if os.path.exists(cache_file):
             try:
                 with open(cache_file, 'r', encoding='utf-8') as f:
@@ -3835,24 +3985,24 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                     for field in fields_data:
                         if field.get('type') == 'VECTOR':
                             vector_fields.append(field)
-                
+
                 # Sort by usage (lowest usage first) - prioritize underused fields
                 def get_usage_score(field):
                     user_count = field.get('userCount', 0)
                     alpha_count = field.get('alphaCount', 0)
                     return user_count + alpha_count
-                
+
                 vector_fields.sort(key=get_usage_score)
                 logger.info(f"🔧 VEC OPERATORS DETECTED: Found {len(vector_fields)} VECTOR fields for MATRIX replacement in {region}")
-                
+
             except Exception as e:
                 logger.warning(f"⚠️ Failed to load {region} cache: {e}")
                 return template
-        
+
         if not vector_fields:
             logger.warning(f"⚠️ No VECTOR fields available for {region}")
             return template
-        
+
         # Get field types to identify MATRIX fields
         field_types = {}
         if os.path.exists(cache_file):
@@ -3863,11 +4013,11 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                         field_types[field['id']] = field.get('type', 'REGULAR')
             except:
                 pass
-        
+
         # Find all fields in the template
         field_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\b'
         all_words = re.findall(field_pattern, template)
-        
+
         # Replace only MATRIX fields with VECTOR fields
         replacement_count = 0
         for word in all_words:
@@ -3876,22 +4026,22 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                 template = template.replace(word, replacement_field)
                 logger.info(f"🔧 MATRIX->VECTOR REPLACEMENT: {word} -> {replacement_field} (due to vec_* operators)")
                 replacement_count += 1
-        
+
         if replacement_count == 0:
             logger.info(f"🔧 NO MATRIX FIELDS FOUND FOR REPLACEMENT")
         else:
             logger.info(f"🔧 REPLACED {replacement_count} MATRIX fields with VECTOR fields due to vec_* operators")
-        
+
         return template
-    
+
     def _replace_vector_fields_with_matrix_fields(self, template: str, region: str, delay: int = None) -> str:
         """Replace VECTOR fields with MATRIX fields when non-vec_* operators are present"""
         import re
-        
+
         # Get available MATRIX fields from the specific region cache
         matrix_fields = []
         cache_file = f"data_fields_cache_{region}_{delay}.json"
-        
+
         if os.path.exists(cache_file):
             try:
                 with open(cache_file, 'r') as f:
@@ -3899,27 +4049,27 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                     for field in fields_data:
                         if field.get('type') == 'MATRIX':
                             matrix_fields.append(field)
-                
+
                 # Apply balanced selection for matrix fields
                 def get_usage_score(field):
                     user_count = field.get('userCount', 0)
                     alpha_count = field.get('alphaCount', 0)
                     return user_count + alpha_count
-                
+
                 # Sort and categorize matrix fields by usage
                 matrix_fields.sort(key=get_usage_score)
                 total_matrix_fields = len(matrix_fields)
-                
+
                 if total_matrix_fields > 0:
                     # Define usage categories for matrix fields
                     low_usage_matrix = matrix_fields[:total_matrix_fields//3]
                     medium_usage_matrix = matrix_fields[total_matrix_fields//3:2*total_matrix_fields//3]
                     high_usage_matrix = matrix_fields[2*total_matrix_fields//3:]
-                    
+
                     # Randomly decide selection strategy (30% chance for all high-usage, 70% for balanced)
                     import random
                     selection_strategy = random.choice(['balanced', 'balanced', 'balanced', 'all_high_usage'])
-                    
+
                     if selection_strategy == 'all_high_usage':
                         # Sometimes select all high-usage matrix fields
                         matrix_fields = high_usage_matrix[:30] if len(high_usage_matrix) >= 30 else high_usage_matrix
@@ -3929,26 +4079,26 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                         low_count = min(12, len(low_usage_matrix))
                         medium_count = min(12, len(medium_usage_matrix))
                         high_count = min(6, len(high_usage_matrix))
-                        
+
                         selected_low = random.sample(low_usage_matrix, low_count) if low_usage_matrix else []
                         selected_medium = random.sample(medium_usage_matrix, medium_count) if medium_usage_matrix else []
                         selected_high = random.sample(high_usage_matrix, high_count) if high_usage_matrix else []
-                        
+
                         matrix_fields = selected_low + selected_medium + selected_high
                         random.shuffle(matrix_fields)
-                        
+
                         logger.info(f"🔧 BALANCED MATRIX STRATEGY: {len(selected_low)} low-usage, {len(selected_medium)} medium-usage, {len(selected_high)} high-usage MATRIX fields for VECTOR replacement")
-                
+
                 logger.info(f"🔧 NON-VEC OPERATORS DETECTED: Found {len(matrix_fields)} MATRIX fields for VECTOR replacement in {region}")
-                
+
             except Exception as e:
                 logger.warning(f"⚠️ Failed to load {region} cache: {e}")
                 return template
-        
+
         if not matrix_fields:
             logger.warning(f"⚠️ No MATRIX fields available for {region}")
             return template
-        
+
         # Get field types to identify VECTOR fields
         field_types = {}
         if os.path.exists(cache_file):
@@ -3959,11 +4109,11 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                         field_types[field['id']] = field.get('type', 'REGULAR')
             except:
                 pass
-        
+
         # Find all fields in the template
         field_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\b'
         all_words = re.findall(field_pattern, template)
-        
+
         # Replace only VECTOR fields with MATRIX fields
         replacement_count = 0
         for word in all_words:
@@ -3972,22 +4122,22 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                 template = template.replace(word, replacement_field)
                 logger.info(f"🔧 VECTOR->MATRIX REPLACEMENT: {word} -> {replacement_field} (due to non-vec_* operators)")
                 replacement_count += 1
-        
+
         if replacement_count == 0:
             logger.info(f"🔧 NO VECTOR FIELDS FOUND FOR REPLACEMENT")
         else:
             logger.info(f"🔧 REPLACED {replacement_count} VECTOR fields with MATRIX fields due to non-vec_* operators")
-        
+
         return template
-    
+
     def _replace_all_fields_with_matrix_fields(self, template: str, region: str, delay: int = None) -> str:
         """Replace all data fields with matrix fields when arithmetic operators are present"""
         import re
-        
+
         # Get available MATRIX fields from the specific region cache
         matrix_fields = []
         cache_file = f"data_fields_cache_{region}_{delay}.json"
-        
+
         if os.path.exists(cache_file):
             try:
                 with open(cache_file, 'r') as f:
@@ -3995,27 +4145,27 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                     for field in fields_data:
                         if field.get('type') == 'MATRIX':
                             matrix_fields.append(field)
-                
+
                 # Apply balanced selection for matrix fields
                 def get_usage_score(field):
                     user_count = field.get('userCount', 0)
                     alpha_count = field.get('alphaCount', 0)
                     return user_count + alpha_count
-                
+
                 # Sort and categorize matrix fields by usage
                 matrix_fields.sort(key=get_usage_score)
                 total_matrix_fields = len(matrix_fields)
-                
+
                 if total_matrix_fields > 0:
                     # Define usage categories for matrix fields
                     low_usage_matrix = matrix_fields[:total_matrix_fields//3]
                     medium_usage_matrix = matrix_fields[total_matrix_fields//3:2*total_matrix_fields//3]
                     high_usage_matrix = matrix_fields[2*total_matrix_fields//3:]
-                    
+
                     # Randomly decide selection strategy (30% chance for all high-usage, 70% for balanced)
                     import random
                     selection_strategy = random.choice(['balanced', 'balanced', 'balanced', 'all_high_usage'])
-                    
+
                     if selection_strategy == 'all_high_usage':
                         # Sometimes select all high-usage matrix fields
                         matrix_fields = high_usage_matrix[:30] if len(high_usage_matrix) >= 30 else high_usage_matrix
@@ -4025,26 +4175,26 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                         low_count = min(12, len(low_usage_matrix))
                         medium_count = min(12, len(medium_usage_matrix))
                         high_count = min(6, len(high_usage_matrix))
-                        
+
                         selected_low = random.sample(low_usage_matrix, low_count) if low_usage_matrix else []
                         selected_medium = random.sample(medium_usage_matrix, medium_count) if medium_usage_matrix else []
                         selected_high = random.sample(high_usage_matrix, high_count) if high_usage_matrix else []
-                        
+
                         matrix_fields = selected_low + selected_medium + selected_high
                         random.shuffle(matrix_fields)
-                        
+
                         logger.info(f"🔧 BALANCED MATRIX STRATEGY: {len(selected_low)} low-usage, {len(selected_medium)} medium-usage, {len(selected_high)} high-usage MATRIX fields")
-                
+
                 logger.info(f"🔧 ARITHMETIC OPERATORS DETECTED: Found {len(matrix_fields)} MATRIX fields for replacement in {region}")
-                
+
             except Exception as e:
                 logger.warning(f"⚠️ Failed to load {region} cache: {e}")
                 return template
-        
+
         if not matrix_fields:
             logger.warning(f"⚠️ No MATRIX fields available for {region}")
             return template
-        
+
         # Get field types to identify all data fields
         field_types = {}
         if os.path.exists(cache_file):
@@ -4055,11 +4205,11 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                         field_types[field['id']] = field.get('type', 'REGULAR')
             except:
                 pass
-        
+
         # Find all data fields in the template
         field_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\b'
         all_words = re.findall(field_pattern, template)
-        
+
         # Replace all data fields with MATRIX fields
         replacement_count = 0
         for word in all_words:
@@ -4068,59 +4218,59 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                 template = template.replace(word, replacement_field)
                 logger.info(f"🔧 ARITHMETIC REPLACEMENT: {word} -> {replacement_field} (MATRIX field)")
                 replacement_count += 1
-        
+
         if replacement_count == 0:
             logger.warning(f"⚠️ NO DATA FIELDS FOUND FOR REPLACEMENT")
         else:
             logger.info(f"🔧 REPLACED {replacement_count} fields with MATRIX fields due to arithmetic operators")
-        
+
         return template
 
     def _validate_and_fix_template_fields(self, template: str, region: str, delay: int = None) -> str:
         """Enhanced field validation with vec_* and non-vec_* operator detection"""
         logger.info(f"🔧 FIELD VALIDATION: Checking template for {region}")
-        
+
         # Check if template contains vec_* operators (replace MATRIX with VECTOR)
         if self._has_vec_operators(template):
             logger.info(f"🔧 VEC OPERATORS DETECTED: Replacing MATRIX fields with VECTOR fields")
             return self._replace_matrix_fields_with_vector_fields(template, region, delay)
-        
+
         # Check if template contains non-vec_* operators (including arithmetic)
         if self._has_non_vec_operators(template):
             logger.info(f"🔧 NON-VEC OPERATORS DETECTED: Replacing VECTOR fields with MATRIX fields")
             return self._replace_vector_fields_with_matrix_fields(template, region, delay)
-        
+
         # If no special operators, use existing logic
         logger.info(f"🔧 NO SPECIAL OPERATORS: Using template as-is for {region}")
         return template
-    
+
     def _handle_simulation_error(self, template: str, error_msg: str, settings) -> None:
         """Handle any simulation error by regenerating template with error feedback"""
         try:
             if not settings:
                 logger.warning(f"⚠️ SIMULATION ERROR: No settings available for regeneration")
                 return
-            
+
             region = settings.region
             logger.info(f"🔄 SIMULATION ERROR HANDLING: Regenerating template for {region}")
             logger.info(f"🔧 ERROR MESSAGE: {error_msg}")
-            
+
             # Track retry attempts for this region
             if not hasattr(self, '_error_retry_count'):
                 self._error_retry_count = {}
-            
+
             if region not in self._error_retry_count:
                 self._error_retry_count[region] = 0
-            
+
             self._error_retry_count[region] += 1
             retry_count = self._error_retry_count[region]
-            
+
             if retry_count > 5:
                 logger.warning(f"⚠️ MAX RETRIES REACHED: Giving up on {region} after {retry_count} attempts")
                 return
-            
+
             logger.info(f"🔄 RETRY ATTEMPT {retry_count}/5 for {region}")
-            
+
             # Generate new template with error feedback
             new_template = self._regenerate_template_with_error_feedback(template, error_msg, region)
             if new_template:
@@ -4129,48 +4279,48 @@ RESPONSE FORMAT: Answer with only "YES" or "NO"
                 self._add_template_to_queue(new_template, region)
             else:
                 logger.warning(f"⚠️ TEMPLATE REGENERATION FAILED: Could not generate new template for {region}")
-                
+
         except Exception as e:
             logger.error(f"❌ SIMULATION ERROR HANDLING FAILED: {e}")
-    
+
     def _regenerate_template_with_error_feedback(self, failed_template: str, error_msg: str, region: str) -> str:
-        """Regenerate template using Ollama with error feedback"""
+        """Regenerate template using Remote with error feedback"""
         try:
             logger.info(f"🔄 REGENERATING TEMPLATE: Using error feedback for {region}")
-            
+
             # Get data fields for the region - use optimal delay to match simulation
             optimal_delay = self.select_optimal_delay(region)
             data_fields = self.get_data_fields_for_region(region, optimal_delay)
             if not data_fields:
                 logger.warning(f"⚠️ NO DATA FIELDS: Cannot regenerate template for {region}")
                 return None
-            
+
             # Select random fields
             selected_fields = random.sample(data_fields, min(4, len(data_fields)))
-            
+
             # Get operators
             operators = self.operators.copy()
             if self.operator_blacklist:
                 operators = [op for op in operators if op['name'] not in self.operator_blacklist]
-            
+
             # Select random operators
             selected_operators = random.sample(operators, min(4, len(operators)))
-            
+
             # Create error feedback prompt
             fields_info = []
             for field in selected_fields:
                 field_type = field.get('type', 'REGULAR')
                 fields_info.append(f"- {field['id']}: {field.get('description', 'No description')} [{field_type}]")
-            
+
             operators_info = []
             for op in selected_operators:
                 definition = op.get('definition', 'No definition available')
                 operators_info.append(f"- {op['name']}: {op['description']} | Syntax: {definition}")
-            
+
             # Select a random persona
             persona = self._select_persona()
             persona_prompt = self._get_persona_prompt(persona, 1)
-            
+
             prompt = f"""
 🔄 TEMPLATE REGENERATION WITH ERROR FEEDBACK FOR {region.upper()}
 
@@ -4201,16 +4351,40 @@ CRITICAL INSTRUCTIONS:
 
 RESPONSE FORMAT (return only the expression, no prefixes):
 """
-            
-            import ollama
-            response = ollama.chat(
-                model=self.ollama_model,
-                messages=[{'role': 'user', 'content': prompt}],
-                options={'temperature': 0.8, 'top_p': 0.9}
+
+            # 创建新的会话用于白山API调用
+            baishan_sess = requests.Session()
+            baishan_sess.headers.update({
+                'Authorization': f'Bearer {self.api_key}',
+                'Content-Type': 'application/json'
+            })
+
+            # 设置请求超时和重试
+            baishan_sess.timeout = (30, 180)  # 连接超时10秒，读取超时60秒
+
+            payload = {
+                'model': self.ollama_model,
+                "messages": [{"role": "user","content" : prompt}],
+                'stream': False,
+                'temperature': 0.8,
+                'top_p': 0.9
+            }
+            response = baishan_sess.post(
+                self.api_endpoint,
+                json=payload,
+                timeout=60
             )
-            
-            content = response['message']['content'].strip()
-            
+            if response.status_code == 200:
+                response_data = response.json()
+                if 'choices' in response_data and len(response_data['choices']) > 0:
+                    message = response_data['choices'][0].get('message', {})
+                    content = message.get('content', '')
+                    logging.info(content)
+            else:
+                logger.warning(f"⚠️ API call failed: {response.status_code}")
+                return None
+
+
             # Clean up the response
             if content.startswith('```'):
                 content = content.split('```')[1].strip()
@@ -4224,41 +4398,41 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 content = content.split('alpha expression')[1].strip()
             if content.startswith('math expression'):
                 content = content.split('math expression')[1].strip()
-            
+
             logger.info(f"🔄 REGENERATED TEMPLATE: {content}")
             return content
-            
+
         except Exception as e:
             logger.error(f"❌ TEMPLATE REGENERATION FAILED: {e}")
             return None
-    
+
     def _perform_post_simulation_analysis(self, result) -> None:
         """Perform comprehensive post-simulation analysis including correlations and performance evaluation"""
         try:
             logger.info(f"🔍 POST-SIMULATION ANALYSIS: Starting analysis for {result.template[:50]}...")
-            
+
             if not result or not result.success:
                 logger.info(f"🔍 POST-SIMULATION ANALYSIS: Skipping analysis - result not successful")
                 return
-            
+
             # Get alpha ID from result
             alpha_id = getattr(result, 'alpha_id', None)
             logger.info(f"🔍 POST-SIMULATION ANALYSIS: Alpha ID: {alpha_id}")
-            
+
             if not alpha_id:
                 logger.warning(f"⚠️ NO ALPHA ID: Cannot perform post-simulation analysis")
                 return
-            
+
             # Step 1: Fetch alpha details
             alpha_details = self._fetch_alpha_details(alpha_id)
             if not alpha_details:
                 logger.warning(f"⚠️ FAILED TO FETCH ALPHA DETAILS: Cannot analyze alpha {alpha_id}")
                 return
-            
+
             # Step 2: Check for FAIL results first
             checks = alpha_details.get('is', {}).get('checks', [])
             fail_checks = [check for check in checks if check.get('result') == 'FAIL']
-            
+
             # Step 3: Handle FAIL checks immediately
             if fail_checks:
                 logger.info(f"🚫 FAIL CHECKS DETECTED: Marking as RED immediately ({len(fail_checks)} FAIL checks)")
@@ -4269,33 +4443,33 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 logger.info(f"🔍 NO FAIL CHECKS: Proceeding with correlation analysis")
                 # Check power pool correlation
                 power_pool_corr = self._check_power_pool_correlation(alpha_id)
-                
-                # Check production correlation  
+
+                # Check production correlation
                 prod_corr = self._check_production_correlation(alpha_id)
-                
+
                 # Step 4: Analyze performance and determine color/name
                 color, name = self._analyze_performance_and_assign_metadata(
                     alpha_details, power_pool_corr, prod_corr, result
                 )
-            
+
             # Step 5: Update alpha with new metadata
             if color or name:
                 self._update_alpha_metadata(alpha_id, color, name)
-            
+
             logger.info(f"✅ POST-SIMULATION ANALYSIS COMPLETE: {alpha_id} - Color: {color}, Name: {name}")
-            
+
         except Exception as e:
             logger.error(f"❌ POST-SIMULATION ANALYSIS FAILED: {e}")
             import traceback
             logger.error(f"❌ POST-SIMULATION ANALYSIS TRACEBACK: {traceback.format_exc()}")
             # Don't let the exception propagate - just log it and continue
-    
+
     def _fetch_alpha_details(self, alpha_id: str) -> dict:
         """Fetch alpha details from WorldQuant Brain API"""
         try:
             url = f"https://api.worldquantbrain.com/alphas/{alpha_id}"
             response = self.make_api_request('GET', url)
-            
+
             if response.status_code == 200:
                 alpha_data = response.json()
                 logger.info(f"📊 ALPHA DETAILS FETCHED: {alpha_id}")
@@ -4303,39 +4477,39 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             else:
                 logger.error(f"Failed to fetch alpha details: {response.status_code}")
                 return None
-            
+
         except Exception as e:
             logger.error(f"❌ FAILED TO FETCH ALPHA DETAILS: {e}")
             return None
-    
+
     def _check_power_pool_correlation(self, alpha_id: str) -> dict:
         """Check power pool correlation for the alpha with polling for processing"""
         try:
             url = f"https://api.worldquantbrain.com/alphas/{alpha_id}/correlations/power-pool"
-            
+
             # Poll the API until we get actual data (not empty response while processing)
             max_polls = 10  # Maximum number of polling attempts
             poll_interval = 5  # Wait 5 seconds between polls
-            
+
             for attempt in range(max_polls):
                 response = self.make_api_request('GET', url)
-                
+
                 if response.status_code == 200:
                     corr_data = response.json()
-                    
+
                     # Check if we have actual data (not empty response while processing)
                     has_data = (
-                        corr_data.get('max') is not None or 
-                        corr_data.get('min') is not None or 
+                        corr_data.get('max') is not None or
+                        corr_data.get('min') is not None or
                         corr_data.get('records') or
                         len(corr_data) > 0
                     )
-                    
+
                     if has_data:
                         # Extract max and min correlation values
                         max_corr = corr_data.get('max', 0)
                         min_corr = corr_data.get('min', 0)
-                        
+
                         # If max/min are 0, try to calculate from records
                         if max_corr == 0 and min_corr == 0 and corr_data.get('records'):
                             records = corr_data.get('records', [])
@@ -4347,11 +4521,11 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                                         corr_value = record[5]  # correlation is at index 5
                                         if isinstance(corr_value, (int, float)):
                                             correlations.append(corr_value)
-                                
+
                                 if correlations:
                                     max_corr = max(correlations)
                                     min_corr = min(correlations)
-                        
+
                         logger.info(f"🔗 POWER POOL CORRELATION: Max={max_corr:.3f}, Min={min_corr:.3f}")
                         return {
                             'max': max_corr,
@@ -4368,43 +4542,43 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 else:
                     logger.error(f"Failed to fetch power pool correlation: {response.status_code}")
                     return {'max': 0, 'min': 0, 'records': []}
-            
+
             # If we've exhausted all polling attempts
             logger.warning(f"⚠️ Power pool correlation still processing after {max_polls} attempts, using default values")
             return {'max': 0, 'min': 0, 'records': []}
-            
+
         except Exception as e:
             logger.error(f"❌ FAILED TO CHECK POWER POOL CORRELATION: {e}")
             return {'max': 0, 'min': 0, 'records': []}
-    
+
     def _check_production_correlation(self, alpha_id: str) -> dict:
         """Check production correlation for the alpha with polling for processing"""
         try:
             url = f"https://api.worldquantbrain.com/alphas/{alpha_id}/correlations/prod"
-            
+
             # Poll the API until we get actual data (not empty response while processing)
             max_polls = 10  # Maximum number of polling attempts
             poll_interval = 5  # Wait 5 seconds between polls
-            
+
             for attempt in range(max_polls):
                 response = self.make_api_request('GET', url)
-                
+
                 if response.status_code == 200:
                     corr_data = response.json()
-                    
+
                     # Check if we have actual data (not empty response while processing)
                     has_data = (
-                        corr_data.get('max') is not None or 
-                        corr_data.get('min') is not None or 
+                        corr_data.get('max') is not None or
+                        corr_data.get('min') is not None or
                         corr_data.get('records') or
                         len(corr_data) > 0
                     )
-                    
+
                     if has_data:
                         # Extract max and min correlation values
                         max_corr = corr_data.get('max', 0)
                         min_corr = corr_data.get('min', 0)
-                        
+
                         # If max/min are 0, try to calculate from records
                         if max_corr == 0 and min_corr == 0 and corr_data.get('records'):
                             records = corr_data.get('records', [])
@@ -4417,15 +4591,15 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                                         min_range = record[0]
                                         max_range = record[1]
                                         count = record[2] if len(record) > 2 else 0
-                                        
+
                                         if count > 0:  # Only include ranges with actual correlations
                                             midpoint = (min_range + max_range) / 2
                                             correlations.append(midpoint)
-                                
+
                                 if correlations:
                                     max_corr = max(correlations)
                                     min_corr = min(correlations)
-                        
+
                         logger.info(f"🔗 PRODUCTION CORRELATION: Max={max_corr:.3f}, Min={min_corr:.3f}")
                         return {
                             'max': max_corr,
@@ -4442,78 +4616,78 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 else:
                     logger.error(f"Failed to fetch production correlation: {response.status_code}")
                     return {'max': 0, 'min': 0, 'records': []}
-            
+
             # If we've exhausted all polling attempts
             logger.warning(f"⚠️ Production correlation still processing after {max_polls} attempts, using default values")
             return {'max': 0, 'min': 0, 'records': []}
-            
+
         except Exception as e:
             logger.error(f"❌ FAILED TO CHECK PRODUCTION CORRELATION: {e}")
             return {'max': 0, 'min': 0, 'records': []}
-    
+
     def _analyze_performance_and_assign_metadata(self, alpha_details: dict, power_pool_corr: dict, prod_corr: dict, result) -> tuple:
         """Analyze performance metrics and assign color and name"""
         try:
             # Extract performance data
             is_data = alpha_details.get('is', {})
             checks = alpha_details.get('is', {}).get('checks', [])
-            
+
             # Get key metrics
             sharpe = is_data.get('sharpe', 0)
             fitness = is_data.get('fitness', 0)
             returns = is_data.get('returns', 0)
             turnover = is_data.get('turnover', 0)
-            
+
             # Get correlation metrics
             power_pool_max = power_pool_corr.get('max', 0)
             prod_max = prod_corr.get('max', 0)
-            
+
             # Analyze checks for FAIL/WARNING/PASS
             fail_checks = [check for check in checks if check.get('result') == 'FAIL']
             warning_checks = [check for check in checks if check.get('result') == 'WARNING']
             pass_checks = [check for check in checks if check.get('result') == 'PASS']
-            
+
             # Determine color based on rules including PnL flatline detection
-            color = self._determine_alpha_color(fail_checks, warning_checks, power_pool_max, prod_max, 
+            color = self._determine_alpha_color(fail_checks, warning_checks, power_pool_max, prod_max,
                                               alpha_details)
-            
+
             # Generate name based on correlations and data fields
             name = self._generate_alpha_name(alpha_details, power_pool_corr, prod_corr, result)
-            
+
             logger.info(f"🎨 ALPHA METADATA: Color={color}, Name={name}")
             logger.info(f"📊 PERFORMANCE: Sharpe={sharpe:.3f}, Fitness={fitness:.3f}, Returns={returns:.3f}")
             logger.info(f"🔗 CORRELATIONS: PowerPool={power_pool_max:.3f}, Prod={prod_max:.3f}")
             logger.info(f"✅ CHECKS: {len(pass_checks)} PASS, {len(warning_checks)} WARNING, {len(fail_checks)} FAIL")
-            
+
             return color, name
-            
+
         except Exception as e:
             logger.error(f"❌ FAILED TO ANALYZE PERFORMANCE: {e}")
             return None, None
-    
-    def _determine_alpha_color(self, fail_checks: list, warning_checks: list, power_pool_max: float, prod_max: float, 
+
+    def _determine_alpha_color(self, fail_checks: list, warning_checks: list, power_pool_max: float, prod_max: float,
                               alpha_details: dict) -> str:
         """Determine alpha color based on performance and correlation rules with PnL flatline detection"""
         # RED: Any FAIL (correlation checks skipped if FAIL exists)
         if fail_checks:
             return "RED"
-        
+
         # RED: PnL is flatline - critical performance issue
         if self._is_pnl_flatline(alpha_details):
             logger.warning(f"🔴 FLATLINE PnL DETECTED: Actual PnL data shows flatline pattern")
             return "RED"
-        
+
         # RED: Power pool correlation > 0.5 (only if correlations were checked)
         if power_pool_max > 0.5:
             return "RED"
-        
+
         # YELLOW: Any WARNING or production correlation > 0.7
         if warning_checks or prod_max > 0.7:
             return "YELLOW"
-        
+
         # GREEN: All PASS and production correlation < 0.7
         return "GREEN"
-    
+
     def _is_pnl_flatline(self, alpha_details: dict) -> bool:
         """Detect if PnL is actually flatline based on PnL data analysis"""
         try:
@@ -4522,98 +4696,98 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             if not pnl_data:
                 logger.warning("🔍 NO PnL DATA AVAILABLE - cannot check for flatline")
                 return False
-            
+
             # Extract PnL values (assuming it's a time series of PnL values)
             pnl_values = pnl_data.get('values', [])
             if not pnl_values or len(pnl_values) < 10:  # Need sufficient data points
                 logger.warning("🔍 INSUFFICIENT PnL DATA - cannot check for flatline")
                 return False
-            
+
             # Convert to float if needed
             try:
                 pnl_float_values = [float(x) for x in pnl_values if x is not None]
             except (ValueError, TypeError):
                 logger.warning("🔍 INVALID PnL DATA FORMAT - cannot check for flatline")
                 return False
-            
+
             if len(pnl_float_values) < 10:
                 logger.warning("🔍 INSUFFICIENT VALID PnL DATA - cannot check for flatline")
                 return False
-            
+
             # Analyze PnL for flatline patterns
             return self._analyze_pnl_flatline_pattern(pnl_float_values)
-            
+
         except Exception as e:
             logger.error(f"❌ FAILED TO CHECK PnL FLATLINE: {e}")
             return False
-    
+
     def _analyze_pnl_flatline_pattern(self, pnl_values: list) -> bool:
         """Analyze PnL values for flatline patterns"""
         try:
             if len(pnl_values) < 10:
                 return False
-            
+
             # Calculate PnL statistics
             pnl_min = min(pnl_values)
             pnl_max = max(pnl_values)
             pnl_range = pnl_max - pnl_min
             pnl_mean = sum(pnl_values) / len(pnl_values)
             pnl_std = (sum((x - pnl_mean) ** 2 for x in pnl_values) / len(pnl_values)) ** 0.5
-            
+
             # FLATLINE DETECTION CRITERIA:
-            
+
             # 1. Very small range (PnL barely changes)
             if pnl_range < 0.001:  # Less than 0.1% range
                 logger.warning(f"🔴 PnL FLATLINE: Range={pnl_range:.6f} < 0.001")
                 return True
-            
+
             # 2. Very low standard deviation (no volatility)
             if pnl_std < 0.0001:  # Less than 0.01% std dev
                 logger.warning(f"🔴 PnL FLATLINE: StdDev={pnl_std:.6f} < 0.0001")
                 return True
-            
+
             # 3. All values are essentially the same (within 0.01%)
             pnl_variance = max(pnl_values) - min(pnl_values)
             if pnl_variance < 0.0001:  # Less than 0.01% variance
                 logger.warning(f"🔴 PnL FLATLINE: Variance={pnl_variance:.6f} < 0.0001")
                 return True
-            
+
             # 4. Check for constant PnL (all values within 0.001% of mean)
             tolerance = abs(pnl_mean) * 0.00001  # 0.001% of mean
             if tolerance < 0.000001:  # Minimum tolerance
                 tolerance = 0.000001
-            
+
             constant_values = sum(1 for x in pnl_values if abs(x - pnl_mean) <= tolerance)
             if constant_values >= len(pnl_values) * 0.95:  # 95% of values are constant
                 logger.warning(f"🔴 PnL FLATLINE: {constant_values}/{len(pnl_values)} values constant within {tolerance:.6f}")
                 return True
-            
+
             # 5. Check for zero or near-zero PnL throughout
             near_zero_count = sum(1 for x in pnl_values if abs(x) < 0.0001)
             if near_zero_count >= len(pnl_values) * 0.9:  # 90% of values near zero
                 logger.warning(f"🔴 PnL FLATLINE: {near_zero_count}/{len(pnl_values)} values near zero")
                 return True
-            
+
             logger.info(f"✅ PnL NOT FLATLINE: Range={pnl_range:.6f}, StdDev={pnl_std:.6f}, Variance={pnl_variance:.6f}")
             return False
-            
+
         except Exception as e:
             logger.error(f"❌ FAILED TO ANALYZE PnL PATTERN: {e}")
             return False
-    
+
     def _generate_alpha_name(self, alpha_details: dict, power_pool_corr: dict, prod_corr: dict, result) -> str:
         """Generate alpha name based on correlations and data fields with enhanced correlation metrics"""
         try:
             # Extract data fields from the alpha code
             code = alpha_details.get('regular', {}).get('code', '')
-            
+
             # Find data fields in the code
             import re
             field_pattern = r'\b([a-zA-Z_][a-zA-Z0-9_]*)\b'
             fields = re.findall(field_pattern, code)
-            
+
             # Filter out operators and keep only data fields
-            operators = {'subtract', 'add', 'multiply', 'divide', 'normalize', 'rank', 'ts_rank', 'ts_delta', 
+            operators = {'subtract', 'add', 'multiply', 'divide', 'normalize', 'rank', 'ts_rank', 'ts_delta',
                         'vec_avg', 'vec_sum', 'vec_max', 'vec_min', 'group_scale', 'group_zscore', 'ts_corr',
                         'ts_std', 'ts_mean', 'ts_zscore', 'ts_scale', 'ts_sum', 'ts_product', 'ts_min', 'ts_max',
                         'group_rank', 'group_neutralize', 'group_mean', 'group_max', 'group_min', 'group_backfill',
@@ -4621,17 +4795,17 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                         'reverse', 'to_nan', 'inverse', 'divide', 'multiply', 'add', 'subtract', 'ts_delta', 'ts_rank',
                         'vec_rank', 'vec_std', 'vec_scale', 'vec_min', 'vec_max', 'vec_sum', 'vec_avg'}
             data_fields = [f for f in fields if f not in operators and len(f) > 3]
-            
+
             # Get correlation metrics with debugging
             power_pool_max = power_pool_corr.get('max', 0)
             power_pool_min = power_pool_corr.get('min', 0)
             prod_max = prod_corr.get('max', 0)
             prod_min = prod_corr.get('min', 0)
-            
+
             # Debug correlation values
             logger.info(f"🔍 CORRELATION DEBUG: PowerPool max={power_pool_max}, min={power_pool_min}")
             logger.info(f"🔍 CORRELATION DEBUG: Production max={prod_max}, min={prod_min}")
-            
+
             # If correlations are still 0, try to extract from records
             if power_pool_max == 0 and power_pool_corr.get('records'):
                 records = power_pool_corr.get('records', [])
@@ -4641,7 +4815,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                         power_pool_max = max(correlations)
                         power_pool_min = min(correlations)
                         logger.info(f"🔍 EXTRACTED FROM RECORDS: PowerPool max={power_pool_max}, min={power_pool_min}")
-            
+
             if prod_max == 0 and prod_corr.get('records'):
                 records = prod_corr.get('records', [])
                 if records:
@@ -4655,27 +4829,27 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                         prod_max = max(correlations)
                         prod_min = min(correlations)
                         logger.info(f"🔍 EXTRACTED FROM RECORDS: Production max={prod_max}, min={prod_min}")
-            
+
             # Generate name components
             name_parts = []
-            
+
             # MANDATORY: Always include both production and power pool correlation metrics with actual values
             # Production correlation (PC) - always include actual value
             name_parts.append(f"PC{prod_max:.2f}")
-            
+
             # Power pool correlation (PPC) - always include actual value
             name_parts.append(f"PPC{power_pool_max:.2f}")
-            
+
             # Include minimum correlation values for complete picture
             if prod_min != prod_max:
                 name_parts.append(f"PC_MIN{prod_min:.2f}")
             if power_pool_min != power_pool_max:
                 name_parts.append(f"PPC_MIN{power_pool_min:.2f}")
-            
+
             # Add PnL flatline indicator if detected
             if self._is_pnl_flatline(alpha_details):
                 name_parts.append("FLATLINE")
-            
+
             # Add data field info (first 2 fields) for context
             if data_fields:
                 field_names = data_fields[:2]
@@ -4687,42 +4861,42 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                             name_parts.append(parts[1][:4].upper())
                     else:
                         name_parts.append(field[:4].upper())
-            
+
             # Add template identifier
             if hasattr(result, 'template') and result.template:
                 template_id = result.template[:10].replace(' ', '_').replace('-', '_')
                 name_parts.append(f"T{template_id}")
-            
+
             # Combine name parts with proper formatting
             if name_parts:
                 name = "_".join(name_parts)
             else:
                 name = f"Alpha_{result.template[:20].replace(' ', '_')}"
-            
+
             # Ensure name includes both correlation metrics with actual values
             if "PC" not in name:
                 name = f"PC{prod_max:.2f}_{name}"
             if "PPC" not in name:
                 name = f"{name}_PPC{power_pool_max:.2f}"
-            
+
             return name[:50]  # Limit name length
-            
+
         except Exception as e:
             logger.error(f"❌ FAILED TO GENERATE ALPHA NAME: {e}")
             return f"Alpha_{result.template[:20].replace(' ', '_')}"
-    
+
     def _update_alpha_metadata(self, alpha_id: str, color: str, name: str) -> None:
         """Update alpha with new color and name"""
         try:
             url = f"https://api.worldquantbrain.com/alphas/{alpha_id}"
-            
+
             # Prepare update data
             update_data = {}
             if color:
                 update_data['color'] = color
             if name:
                 update_data['name'] = name
-            
+
             if update_data:
                 response = self.make_api_request('PATCH', url, json=update_data)
                 if response.status_code == 200:
@@ -4731,16 +4905,16 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                     logger.error(f"Failed to update alpha metadata: {response.status_code}")
             else:
                 logger.info(f"ℹ️ NO UPDATES NEEDED: {alpha_id}")
-                
+
         except Exception as e:
             logger.error(f"❌ FAILED TO UPDATE ALPHA METADATA: {e}")
-    
+
     def _add_template_to_queue(self, template: str, region: str) -> None:
         """Add a regenerated template to the simulation queue"""
         try:
             # Calculate optimal delay for the region
             optimal_delay = self.select_optimal_delay(region)
-            
+
             # Create a new simulation task
             template_dict = {
                 'template': template,
@@ -4752,17 +4926,17 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 region,
                 delay=optimal_delay  # Use optimal delay for regenerated templates
             )
-            
+
             # Store the future
             future_id = f"regenerated_{int(time.time() * 1000)}"
             self.active_futures[future_id] = future
             self.future_start_times[future_id] = time.time()
-            
+
             logger.info(f"✅ TEMPLATE ADDED TO QUEUE: {template[:50]}... for {region}")
-            
+
         except Exception as e:
             logger.error(f"❌ FAILED TO ADD TEMPLATE TO QUEUE: {e}")
-    
+
     def _load_personas(self) -> List[Dict]:
         """Load prompt personas from JSON file"""
         try:
@@ -4779,25 +4953,25 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                     "prompt": "🧠 BRUCE LEE PHILOSOPHY - \"BE LIKE WATER\":\n- Be fluid and adaptive\n- Create new patterns\n- Explore infinite possibilities"
                 },
                 {
-                    "name": "Pro Quant Researcher", 
+                    "name": "Pro Quant Researcher",
                     "style": "Academic Rigor",
                     "prompt": "🎓 PROFESSIONAL QUANTITATIVE RESEARCHER:\n- Apply rigorous statistical principles\n- Focus on economically sound relationships\n- Use advanced mathematical techniques"
                 }
             ]
-    
+
     def _load_historical_alphas(self) -> List[Dict]:
         """Load historical alpha expressions from local JSON file"""
         try:
             # Load from local JSON file instead of API call
             json_file_path = "submitted_alpha.json"
             logger.info(f"🔍 TRACE: Loading historical alphas from local file: {json_file_path}")
-            
+
             with open(json_file_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            
+
             alphas = data.get('results', [])
             logger.info(f"🔍 TRACE: Loaded {len(alphas)} alphas from local file")
-            
+
             # Extract alpha expressions and metadata
             historical_alphas = []
             for i, alpha in enumerate(alphas):
@@ -4805,7 +4979,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 if 'regular' in alpha and 'code' in alpha['regular']:
                     expression = alpha['regular']['code']
                     is_data = alpha.get('is', {})
-                    
+
                     historical_alphas.append({
                         'expression': expression,
                         'sharpe': is_data.get('sharpe', 0),
@@ -4821,10 +4995,10 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                     logger.info(f"🔍 TRACE: Added alpha - Expression: {expression[:50]}..., Sharpe: {is_data.get('sharpe', 0)}")
                 else:
                     logger.info(f"🔍 TRACE: Skipped alpha {i+1} - missing 'regular' or 'code' field")
-            
+
             logger.info(f"📚 LOADED HISTORICAL ALPHAS: {len(historical_alphas)} expressions from local file")
             return historical_alphas
-                
+
         except FileNotFoundError:
             logger.warning(f"⚠️ Historical alphas file not found: {json_file_path}")
             return []
@@ -4832,16 +5006,16 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             logger.warning(f"⚠️ Failed to load historical alphas from file: {e}")
             logger.info(f"🔍 TRACE: Exception details: {type(e).__name__}: {str(e)}")
             return []
-    
+
     def _make_api_request_with_retry(self, method, url, params=None, headers=None, max_retries=3):
         """Make API request with exponential backoff retry for rate limiting"""
         import time
         import random
-        
+
         for attempt in range(max_retries + 1):
             try:
                 response = self.make_api_request(method, url, params=params, headers=headers)
-                
+
                 if response and response.status_code == 200:
                     return response
                 elif response and response.status_code == 429:  # Rate limited
@@ -4857,7 +5031,7 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 else:
                     logger.warning(f"⚠️ API request failed with status {response.status_code if response else 'None'}")
                     return response
-                    
+
             except Exception as e:
                 if attempt < max_retries:
                     wait_time = (2 ** attempt) + random.uniform(0, 1)
@@ -4867,29 +5041,29 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                 else:
                     logger.error(f"❌ Request failed after {max_retries + 1} attempts: {e}")
                     return None
-        
+
         return None
-    
+
     def _select_historical_alphas(self, count: int = 3) -> List[Dict]:
         """Select random historical alphas for inspiration"""
         logger.info(f"🔍 TRACE: _select_historical_alphas called with count={count}")
         logger.info(f"🔍 TRACE: self.historical_alphas length: {len(self.historical_alphas) if self.historical_alphas else 0}")
-        
+
         if not self.historical_alphas:
             logger.info(f"🔍 TRACE: No historical alphas available, returning empty list")
             return []
-        
+
         # Use random offset to get different alphas each time
         import random
         max_offset = max(0, len(self.historical_alphas) - count)
         start_offset = random.randint(0, max_offset)
-        
+
         selected_alphas = self.historical_alphas[start_offset:start_offset + count]
-        
+
         logger.info(f"🔍 TRACE: Selected {len(selected_alphas)} alphas from {len(self.historical_alphas)} available")
         logger.info(f"📚 SELECTED HISTORICAL ALPHAS: {len(selected_alphas)} expressions for inspiration")
         return selected_alphas
-    
+
     def _select_persona(self) -> Dict:
         """Select persona using multi-arm bandit with dynamic generation"""
         # Check if we should generate a new persona
@@ -4899,23 +5073,23 @@ RESPONSE FORMAT (return only the expression, no prefixes):
             if new_persona:
                 self.dynamic_personas.append(new_persona)
                 self.persona_generation_count += 1
-                
+
                 # Add to persona bandit
                 self.persona_bandit.add_persona(
-                    new_persona['id'], 
-                    new_persona['name'], 
+                    new_persona['id'],
+                    new_persona['name'],
                     new_persona['style']
                 )
-                
+
                 logger.info(f"✅ Added new dynamic persona: {new_persona['name']}")
-        
+
         # Try to evolve a top-performing persona occasionally
-        if (self.persona_generation_count % (self.persona_evolution_threshold * 2) == 0 and 
+        if (self.persona_generation_count % (self.persona_evolution_threshold * 2) == 0 and
             len(self.dynamic_personas) > 0):
             top_personas = self.persona_bandit.get_top_personas(n=1)
             if top_personas and top_personas[0].successful_alphas > 2:
                 logger.info("🧬 Evolving top-performing persona...")
-                base_persona = next((p for p in self.dynamic_personas 
+                base_persona = next((p for p in self.dynamic_personas
                                    if p['id'] == top_personas[0].persona_id), None)
                 if base_persona:
                     evolved_persona = self._evolve_persona(base_persona)
@@ -4927,37 +5101,37 @@ RESPONSE FORMAT (return only the expression, no prefixes):
                             evolved_persona['style']
                         )
                         logger.info(f"✅ Added evolved persona: {evolved_persona['name']}")
-        
+
         # Select persona using bandit algorithm
         selected_persona = self._select_persona_with_bandit()
-        
+
         # Track persona usage
         persona_id = selected_persona.get('id', f"static_{selected_persona.get('name', 'default')}")
         self.persona_bandit.total_persona_uses += 1
-        
+
         # Log if dynamic persona is selected
         if persona_id.startswith('dynamic_') or persona_id.startswith('evolved_'):
             logger.info(f"🤖 Using dynamic persona: {selected_persona['name']} (ID: {persona_id})")
-        
+
         # Add to recent personas for diversity
         persona_name = selected_persona.get('name', 'Unknown')
         if persona_name not in self.recent_personas:
             self.recent_personas.append(persona_name)
-        
+
         # Keep only last 5 recent personas
         if len(self.recent_personas) > 5:
             self.recent_personas = self.recent_personas[-5:]
-        
+
         logger.info(f"🎭 SELECTED PERSONA: {selected_persona['name']} ({selected_persona['style']})")
         return selected_persona
-    
+
     def _get_persona_prompt(self, persona: Dict, num_templates: int = 10) -> str:
         """Generate persona-specific prompt"""
         base_prompt = persona.get('prompt', '')
-        
+
         if not base_prompt:
             return ""
-        
+
         # Add final requirements
         final_requirements = f"""
 FINAL REQUIREMENTS:
@@ -4970,9 +5144,9 @@ FINAL REQUIREMENTS:
 7. Each template must be immediately usable in WorldQuant Brain
 8. {persona['name'].upper()} APPROACH - {persona['style'].upper()}
 """
-        
+
         return base_prompt + final_requirements
-    
+
     def _load_alpha_tracking(self):
         """Load existing alpha tracking data from file"""
         try:
@@ -4986,7 +5160,7 @@ FINAL REQUIREMENTS:
                     logger.info(f"📊 Loaded {len(self.alpha_results)} alpha results from tracking file")
         except Exception as e:
             logger.warning(f"⚠️ Failed to load alpha tracking data: {e}")
-    
+
     def _save_alpha_tracking(self):
         """Save alpha tracking data to file"""
         try:
@@ -5001,31 +5175,31 @@ FINAL REQUIREMENTS:
                 json.dump(data, f, indent=2, ensure_ascii=False)
         except Exception as e:
             logger.warning(f"⚠️ Failed to save alpha tracking data: {e}")
-    
+
     def _classify_alpha_color(self, result: TemplateResult) -> str:
         """Classify alpha result into green, yellow, or red based on performance"""
         if not result.success:
             return "red"
-        
+
         # Green criteria: High performance across multiple metrics
-        if (result.sharpe >= 1.5 and result.margin >= 0.001 and 
+        if (result.sharpe >= 1.5 and result.margin >= 0.001 and
             result.turnover <= 50 and result.returns > 0):
             return "green"
-        
+
         # Yellow criteria: Moderate performance
-        elif (result.sharpe >= 0.5 and result.margin >= 0.0001 and 
+        elif (result.sharpe >= 0.5 and result.margin >= 0.0001 and
               result.turnover <= 100):
             return "yellow"
-        
+
         # Red criteria: Poor performance
         else:
             return "red"
-    
+
     def _track_alpha_result(self, result: TemplateResult, persona_used: str):
         """Track alpha result and update persona performance"""
         # Classify alpha color
         color = self._classify_alpha_color(result)
-        
+
         # Create alpha result record
         alpha_result = AlphaResult(
             template=result.template,
@@ -5041,42 +5215,42 @@ FINAL REQUIREMENTS:
             persona_used=persona_used,
             success=result.success
         )
-        
+
         # Add to tracking lists
         self.alpha_results.append(alpha_result)
-        
+
         if color == "green":
             self.green_alphas.append(alpha_result)
         elif color == "yellow":
             self.yellow_alphas.append(alpha_result)
         else:
             self.red_alphas.append(alpha_result)
-        
+
         # Update persona performance
         self.persona_bandit.update_persona_performance(persona_used, alpha_result)
-        
+
         # Log the result
         logger.info(f"🎯 Alpha tracked: {color.upper()} - Sharpe: {result.sharpe:.3f}, "
                    f"Margin: {result.margin:.4f}, Persona: {persona_used}")
-        
+
         # Save tracking data periodically
         if len(self.alpha_results) % 10 == 0:
             self._save_alpha_tracking()
-    
+
     def _generate_dynamic_persona(self) -> Dict:
         """Generate a new persona using LLM based on successful alpha patterns"""
         try:
             # Get top performing personas for inspiration
             top_personas = self.persona_bandit.get_top_personas(n=3)
-            
+
             # Get successful alpha patterns
             successful_alphas = [a for a in self.alpha_results if a.color in ["green", "yellow"]]
-            
+
             # Get examples of successful persona prompts for reference
             persona_examples = []
             for persona in self.personas[:3]:  # Use first 3 static personas as examples
                 persona_examples.append(f"Name: {persona['name']}\nStyle: {persona['style']}\nPrompt: {persona['prompt'][:200]}...")
-            
+
             # Create comprehensive prompt for persona generation
             persona_prompt = f"""
 Generate a new quantitative researcher persona for WorldQuant Brain alpha generation based on successful patterns.
@@ -5124,39 +5298,89 @@ Return JSON format:
     "prompt": "Detailed prompt with emojis, operator focus, field patterns, strategies, and requirements"
 }}
 """
-            
-            # Generate persona using Ollama
-            response = ollama.chat(
-                model=self.ollama_model,
-                messages=[{"role": "user", "content": persona_prompt}],
-                options={"temperature": 0.8, "top_p": 0.9}
-            )
-            
-            # Parse response
-            content = response['message']['content']
-            
-            # Extract JSON from response
-            import re
-            json_match = re.search(r'\{.*\}', content, re.DOTALL)
-            if json_match:
-                persona_data = json.loads(json_match.group())
-                
-                # Validate and enhance persona quality
-                persona_data = self._enhance_persona_prompt(persona_data)
-                
-                # Add unique ID
-                persona_data['id'] = f"dynamic_{self.persona_generation_count}_{int(time.time())}"
-                
-                logger.info(f"🤖 Generated dynamic persona: {persona_data['name']}")
-                return persona_data
-            else:
-                logger.warning("⚠️ Failed to parse persona JSON from LLM response")
-                return None
-                
+            # Prepare Remote API request
+            model_name = self.ollama_model
+            ollama_data = {
+                'model': model_name,
+                "messages": [{"role": "user", "content": persona_prompt}],
+                'stream': False,
+                'think': False,
+                'temperature': 0.8,
+                'top_p': 0.9
+            }
+
+            print("Sending request to Remote API...")
+            try:
+                # 创建新的会话用于白山API调用
+                baishan_sess = requests.Session()
+                baishan_sess.headers.update({
+                    'Authorization': f'Bearer {self.api_key}',
+                    'Content-Type': 'application/json'
+                })
+
+                # 设置请求超时和重试
+                baishan_sess.timeout = (10, 60)  # 连接超时10秒，读取超时60秒
+
+                response = baishan_sess.post(
+                    self.api_endpoint,
+                    json=ollama_data,
+                    timeout=60
+                )
+
+                print(f"Remote API response status: {response.status_code}")
+                print(f"Remote API response: {response.text[:500]}...")  # Print first 500 chars
+
+                if response.status_code == 500:
+                    logging.error(f"Remote API returned 500 error: {response.text}")
+                    # Trigger model downgrade for 500 errors
+                    self._handle_ollama_error("500_error")
+                    return []
+                elif response.status_code != 200:
+                    raise Exception(f"Remote API request failed: {response.text}")
+
+            except requests.exceptions.Timeout:
+                logging.error("Remote API request timed out (1800s)")
+                # Trigger model downgrade for timeouts
+                self._handle_ollama_error("timeout")
+                return []
+            except requests.exceptions.ConnectionError as e:
+                if "Read timed out" in str(e):
+                    logging.error("Remote API read timeout")
+                    # Trigger model downgrade for read timeouts
+                    self._handle_ollama_error("read_timeout")
+                    return []
+                else:
+                    raise e
+
+            response_data = response.json()
+            print(f"Remote API response JSON keys: {list(response_data.keys())}")
+
+            if 'choices' in response_data and len(response_data['choices']) > 0:
+                message = response_data['choices'][0].get('message', {})
+                content = message.get('content', '')
+
+                # Extract JSON from response
+                import re
+                json_match = re.search(r'\{.*\}', content, re.DOTALL)
+                if json_match:
+                    persona_data = json.loads(json_match.group())
+
+                    # Validate and enhance persona quality
+                    persona_data = self._enhance_persona_prompt(persona_data)
+
+                    # Add unique ID
+                    persona_data['id'] = f"dynamic_{self.persona_generation_count}_{int(time.time())}"
+
+                    logger.info(f"🤖 Generated dynamic persona: {persona_data['name']}")
+                    return persona_data
+                else:
+                    logger.warning("⚠️ Failed to parse persona JSON from LLM response")
+                    return None
+
         except Exception as e:
             logger.warning(f"⚠️ Failed to generate dynamic persona: {e}")
             return None
-    
+
     def _evolve_persona(self, base_persona: Dict) -> Dict:
         """Evolve an existing persona to create a new variation"""
         try:
@@ -5164,7 +5388,7 @@ Return JSON format:
             persona_examples = []
             for persona in self.personas[:2]:  # Use 2 static personas as examples
                 persona_examples.append(f"Name: {persona['name']}\nStyle: {persona['style']}\nPrompt: {persona['prompt'][:300]}...")
-            
+
             evolution_prompt = f"""
 Evolve this successful persona to create a new variation that might generate even better alphas:
 
@@ -5212,93 +5436,146 @@ Return JSON format:
     "prompt": "Detailed evolved prompt with emojis, operator focus, field patterns, strategies, and requirements"
 }}
 """
-            
-            response = ollama.chat(
-                model=self.ollama_model,
-                messages=[{"role": "user", "content": evolution_prompt}],
-                options={"temperature": 0.7, "top_p": 0.8}
-            )
-            
-            content = response['message']['content']
-            json_match = re.search(r'\{.*\}', content, re.DOTALL)
-            if json_match:
-                evolved_persona = json.loads(json_match.group())
-                
-                # Validate and enhance persona quality
-                evolved_persona = self._enhance_persona_prompt(evolved_persona)
-                
-                evolved_persona['id'] = f"evolved_{base_persona['id']}_{int(time.time())}"
-                logger.info(f"🧬 Evolved persona: {evolved_persona['name']} from {base_persona['name']}")
-                return evolved_persona
-            else:
-                return None
-                
+            # Prepare Remote API request
+            model_name = self.ollama_model
+            ollama_data = {
+                'model': model_name,
+                "messages": [{"role": "user", "content": evolution_prompt}],
+                'stream': False,
+                'think': False,
+                'temperature': 0.7,
+                'top_p': 0.8
+            }
+
+            print("Sending request to Remote API...")
+            try:
+                # 创建新的会话用于白山API调用
+                baishan_sess = requests.Session()
+                baishan_sess.headers.update({
+                    'Authorization': f'Bearer {self.api_key}',
+                    'Content-Type': 'application/json'
+                })
+
+                # 设置请求超时和重试
+                baishan_sess.timeout = (10, 60)  # 连接超时10秒，读取超时60秒
+
+                response = baishan_sess.post(
+                    self.api_endpoint,
+                    json=ollama_data,
+                    timeout=60
+                )
+
+                print(f"Remote API response status: {response.status_code}")
+                print(f"Remote API response: {response.text[:500]}...")  # Print first 500 chars
+
+                if response.status_code == 500:
+                    logging.error(f"Remote API returned 500 error: {response.text}")
+                    # Trigger model downgrade for 500 errors
+                    self._handle_ollama_error("500_error")
+                    return []
+                elif response.status_code != 200:
+                    raise Exception(f"Remote API request failed: {response.text}")
+
+            except requests.exceptions.Timeout:
+                logging.error("Remote API request timed out (1800s)")
+                # Trigger model downgrade for timeouts
+                self._handle_ollama_error("timeout")
+                return []
+            except requests.exceptions.ConnectionError as e:
+                if "Read timed out" in str(e):
+                    logging.error("Remote API read timeout")
+                    # Trigger model downgrade for read timeouts
+                    self._handle_ollama_error("read_timeout")
+                    return []
+                else:
+                    raise e
+
+            response_data = response.json()
+            print(f"Remote API response JSON keys: {list(response_data.keys())}")
+
+            if 'choices' in response_data and len(response_data['choices']) > 0:
+                message = response_data['choices'][0].get('message', {})
+                content = message.get('content', '')
+
+                json_match = re.search(r'\{.*\}', content, re.DOTALL)
+                if json_match:
+                    evolved_persona = json.loads(json_match.group())
+
+                    # Validate and enhance persona quality
+                    evolved_persona = self._enhance_persona_prompt(evolved_persona)
+
+                    evolved_persona['id'] = f"evolved_{base_persona['id']}_{int(time.time())}"
+                    logger.info(f"🧬 Evolved persona: {evolved_persona['name']} from {base_persona['name']}")
+                    return evolved_persona
+                else:
+                    return None
+
         except Exception as e:
             logger.warning(f"⚠️ Failed to evolve persona: {e}")
             return None
-    
+
     def _select_persona_with_bandit(self) -> Dict:
         """Select persona using multi-arm bandit algorithm"""
         # Combine static and dynamic personas
         all_personas = self.personas + self.dynamic_personas
-        
+
         if not all_personas:
             return {"name": "Default", "style": "Standard", "prompt": "", "id": "default"}
-        
+
         # Get persona IDs
         persona_ids = [p.get('id', f"static_{i}") for i, p in enumerate(all_personas)]
-        
+
         # Debug logging
         logger.info(f"🎭 Available personas: {len(all_personas)} total ({len(self.personas)} static, {len(self.dynamic_personas)} dynamic)")
         logger.info(f"🎭 Persona IDs: {persona_ids}")
-        
+
         # Select using bandit
         selected_id = self.persona_bandit.select_persona(persona_ids)
         logger.info(f"🎭 Bandit selected ID: {selected_id}")
-        
+
         # Find the selected persona
         for persona in all_personas:
             if persona.get('id', '') == selected_id:
                 logger.info(f"🎭 Found selected persona: {persona['name']} (ID: {persona.get('id', 'no-id')})")
                 return persona
-        
+
         # Fallback to random selection
         logger.warning(f"🎭 Fallback to random selection (selected_id: {selected_id} not found)")
         return random.choice(all_personas)
-    
+
     def _should_generate_new_persona(self) -> bool:
         """Check if we should generate a new persona based on performance and time"""
         # Generate new persona every N simulations
         if self.persona_generation_count % self.persona_evolution_threshold == 0:
             return True
-        
+
         # Generate if we have too many red alphas recently
         recent_alphas = [a for a in self.alpha_results[-20:] if a.timestamp > time.time() - 3600]  # Last hour
         red_count = len([a for a in recent_alphas if a.color == "red"])
         if red_count > 15:  # Too many red alphas
             return True
-        
+
         # Generate if we haven't had green alphas recently
         green_count = len([a for a in recent_alphas if a.color == "green"])
         if green_count == 0 and len(recent_alphas) > 10:
             return True
-        
+
         return False
-    
+
     def _validate_persona_quality(self, persona: Dict) -> bool:
         """Validate that generated persona meets quality standards"""
         if not persona or not isinstance(persona, dict):
             return False
-        
+
         # Check required fields
         if not all(key in persona for key in ['name', 'style', 'prompt']):
             return False
-        
+
         # Check prompt quality
         prompt = persona.get('prompt', '')
         if len(prompt) < 200:  # Too short
             return False
-        
+
         # Check for required elements
         required_elements = [
             'operator',  # Should mention operators
@@ -5306,23 +5583,23 @@ Return JSON format:
             'strategy',  # Should have strategies
             '🎯',        # Should have emojis
         ]
-        
+
         prompt_lower = prompt.lower()
         if not all(element in prompt_lower for element in ['operator', 'field', 'strategy']):
             return False
-        
+
         # Check for emoji indicators
         if '🎯' not in prompt and '📊' not in prompt and '🔍' not in prompt:
             return False
-        
+
         return True
-    
+
     def _enhance_persona_prompt(self, persona: Dict) -> Dict:
         """Enhance a generated persona to match quality standards"""
         try:
             if not self._validate_persona_quality(persona):
                 logger.info("🔧 Enhancing persona prompt quality...")
-                
+
                 enhancement_prompt = f"""
 Enhance this persona prompt to match the quality and detail of professional quantitative researcher personas:
 
@@ -5353,42 +5630,96 @@ Return JSON format:
     "prompt": "Enhanced detailed prompt with emojis, operator focus, field patterns, strategies, and requirements"
 }}
 """
-                
-                response = ollama.chat(
-                    model=self.ollama_model,
-                    messages=[{"role": "user", "content": enhancement_prompt}],
-                    options={"temperature": 0.6, "top_p": 0.8}
-                )
-                
-                content = response['message']['content']
-                json_match = re.search(r'\{.*\}', content, re.DOTALL)
-                if json_match:
-                    enhanced_persona = json.loads(json_match.group())
-                    if self._validate_persona_quality(enhanced_persona):
-                        logger.info(f"✅ Enhanced persona: {enhanced_persona['name']}")
-                        return enhanced_persona
-                
-                # If enhancement fails, return original
-                return persona
-            
+
+                # Prepare Remote API request
+                model_name = self.ollama_model
+                ollama_data = {
+                    'model': model_name,
+                    "messages": [{"role": "user", "content": enhancement_prompt}],
+                    'stream': False,
+                    'think': False,
+                    'temperature': 0.6,
+                    'top_p': 0.8
+                }
+
+                print("Sending request to Remote API...")
+                try:
+                    # 创建新的会话用于白山API调用
+                    baishan_sess = requests.Session()
+                    baishan_sess.headers.update({
+                        'Authorization': f'Bearer {self.api_key}',
+                        'Content-Type': 'application/json'
+                    })
+
+                    # 设置请求超时和重试
+                    baishan_sess.timeout = (10, 60)  # 连接超时10秒，读取超时60秒
+
+                    response = baishan_sess.post(
+                        self.api_endpoint,
+                        json=ollama_data,
+                        timeout=60
+                    )
+
+                    print(f"Remote API response status: {response.status_code}")
+                    print(f"Remote API response: {response.text[:500]}...")  # Print first 500 chars
+
+                    if response.status_code == 500:
+                        logging.error(f"Remote API returned 500 error: {response.text}")
+                        # Trigger model downgrade for 500 errors
+                        self._handle_ollama_error("500_error")
+                        return []
+                    elif response.status_code != 200:
+                        raise Exception(f"Remote API request failed: {response.text}")
+
+                except requests.exceptions.Timeout:
+                    logging.error("Remote API request timed out (1800s)")
+                    # Trigger model downgrade for timeouts
+                    self._handle_ollama_error("timeout")
+                    return []
+                except requests.exceptions.ConnectionError as e:
+                    if "Read timed out" in str(e):
+                        logging.error("Remote API read timeout")
+                        # Trigger model downgrade for read timeouts
+                        self._handle_ollama_error("read_timeout")
+                        return []
+                    else:
+                        raise e
+
+                response_data = response.json()
+                print(f"Remote API response JSON keys: {list(response_data.keys())}")
+
+                if 'choices' in response_data and len(response_data['choices']) > 0:
+                    message = response_data['choices'][0].get('message', {})
+                    content = message.get('content', '')
+
+                    json_match = re.search(r'\{.*\}', content, re.DOTALL)
+                    if json_match:
+                        enhanced_persona = json.loads(json_match.group())
+                        if self._validate_persona_quality(enhanced_persona):
+                            logger.info(f"✅ Enhanced persona: {enhanced_persona['name']}")
+                            return enhanced_persona
+
+                    # If enhancement fails, return original
+                    return persona
+
             return persona
-            
+
         except Exception as e:
             logger.warning(f"⚠️ Failed to enhance persona: {e}")
             return persona
-    
+
     def _display_persona_performance(self):
         """Display persona performance statistics"""
         if not self.persona_bandit.persona_stats:
             logger.info("📊 No persona performance data available yet")
             return
-        
+
         logger.info("📊 PERSONA PERFORMANCE STATISTICS:")
         logger.info("=" * 60)
-        
+
         # Get top performing personas
         top_personas = self.persona_bandit.get_top_personas(n=5)
-        
+
         for i, persona in enumerate(top_personas, 1):
             logger.info(f"{i}. {persona.name} ({persona.style})")
             logger.info(f"   Uses: {persona.total_uses}, Success Rate: {persona.success_rate:.2%}")
@@ -5396,16 +5727,16 @@ Return JSON format:
             logger.info(f"   Avg Sharpe: {persona.avg_sharpe:.3f}, Avg Margin: {persona.avg_margin:.4f}")
             logger.info(f"   Performance Score: {persona.performance_score:.3f}")
             logger.info("")
-        
+
         # Display alpha color statistics
         total_alphas = len(self.alpha_results)
         green_count = len(self.green_alphas)
         yellow_count = len(self.yellow_alphas)
         red_count = len(self.red_alphas)
-        
+
         logger.info("🎯 ALPHA COLOR DISTRIBUTION:")
         logger.info(f"   Total Alphas: {total_alphas}")
-        
+
         if total_alphas > 0:
             logger.info(f"   Green: {green_count} ({green_count/total_alphas*100:.1f}%)")
             logger.info(f"   Yellow: {yellow_count} ({yellow_count/total_alphas*100:.1f}%)")
@@ -5415,13 +5746,13 @@ Return JSON format:
             logger.info(f"   Yellow: {yellow_count} (0.0%)")
             logger.info(f"   Red: {red_count} (0.0%)")
         logger.info("")
-        
+
         # Display dynamic persona statistics
         dynamic_count = len(self.dynamic_personas)
         logger.info(f"🤖 DYNAMIC PERSONAS: {dynamic_count} generated")
         logger.info(f"🧬 PERSONA EVOLUTION: {self.persona_generation_count} generations")
         logger.info("=" * 60)
-    
+
     def _save_dynamic_personas(self):
         """Save dynamically generated personas to file for persistence"""
         try:
@@ -5431,15 +5762,15 @@ Return JSON format:
                 'generated_at': time.time(),
                 'total_dynamic_personas': len(self.dynamic_personas)
             }
-            
+
             with open('dynamic_personas.json', 'w', encoding='utf-8') as f:
                 json.dump(dynamic_personas_data, f, indent=2, ensure_ascii=False)
-            
+
             logger.info(f"💾 Saved {len(self.dynamic_personas)} dynamic personas to dynamic_personas.json")
-            
+
         except Exception as e:
             logger.warning(f"⚠️ Failed to save dynamic personas: {e}")
-    
+
     def _load_dynamic_personas(self):
         """Load dynamically generated personas from file"""
         try:
@@ -5448,57 +5779,57 @@ Return JSON format:
                     data = json.load(f)
                     self.dynamic_personas = data.get('dynamic_personas', [])
                     self.persona_generation_count = data.get('persona_generation_count', 0)
-                    
+
                     # Add dynamic personas to bandit system
                     for persona in self.dynamic_personas:
                         if 'id' in persona:
                             self.persona_bandit.add_persona(
-                                persona['id'], 
-                                persona['name'], 
+                                persona['id'],
+                                persona['name'],
                                 persona['style']
                             )
-                    
+
                     logger.info(f"📚 Loaded {len(self.dynamic_personas)} dynamic personas from file")
         except Exception as e:
             logger.warning(f"⚠️ Failed to load dynamic personas: {e}")
-    
+
     def _clear_invalid_dynamic_personas(self):
         """Clear dynamic personas that use invalid operators"""
         try:
             # List of valid WorldQuant Brain operators
             valid_operators = {
                 # Arithmetic
-                'add', 'subtract', 'multiply', 'divide', 'power', 'sqrt', 'log', 'exp', 'abs', 'sign', 
+                'add', 'subtract', 'multiply', 'divide', 'power', 'sqrt', 'log', 'exp', 'abs', 'sign',
                 'min', 'max', 'inverse', 'signed_power', 'reverse', 'to_nan', 'densify',
                 # Time Series
-                'ts_rank', 'ts_delta', 'ts_mean', 'ts_std', 'ts_corr', 'ts_regression', 'ts_zscore', 
-                'ts_scale', 'ts_sum', 'ts_std_dev', 'ts_backfill', 'kth_element', 'jump_decay', 
-                'ts_count_nans', 'ts_target_tvr_decay', 'ts_target_tvr_delta_limit', 'ts_covariance', 
-                'ts_decay_linear', 'ts_product', 'ts_min', 'ts_step', 'ts_max', 'ts_quantile', 
-                'days_from_last_change', 'hump', 'ts_delay', 'last_diff_value', 'ts_av_diff', 
+                'ts_rank', 'ts_delta', 'ts_mean', 'ts_std', 'ts_corr', 'ts_regression', 'ts_zscore',
+                'ts_scale', 'ts_sum', 'ts_std_dev', 'ts_backfill', 'kth_element', 'jump_decay',
+                'ts_count_nans', 'ts_target_tvr_decay', 'ts_target_tvr_delta_limit', 'ts_covariance',
+                'ts_decay_linear', 'ts_product', 'ts_min', 'ts_step', 'ts_max', 'ts_quantile',
+                'days_from_last_change', 'hump', 'ts_delay', 'last_diff_value', 'ts_av_diff',
                 'ts_arg_min', 'ts_arg_max',
                 # Cross Sectional
                 'rank', 'scale', 'normalize', 'quantile', 'winsorize', 'zscore', 'vector_neut', 'scale_down',
                 # Vector
                 'vec_avg', 'vec_sum', 'vec_max', 'vec_min',
                 # Logical
-                'not', 'and', 'or', 'less', 'equal', 'not_equal', 'greater', 'greater_equal', 
+                'not', 'and', 'or', 'less', 'equal', 'not_equal', 'greater', 'greater_equal',
                 'less_equal', 'is_nan', 'if_else',
                 # Transformational
                 'trade_when', 'bucket',
                 # Group
-                'group_zscore', 'group_scale', 'group_max', 'group_min', 'group_rank', 'group_neutralize', 
+                'group_zscore', 'group_scale', 'group_max', 'group_min', 'group_rank', 'group_neutralize',
                 'group_mean', 'group_backfill', 'group_cartesian_product'
             }
-            
+
             # Check each dynamic persona for invalid operators
             valid_personas = []
             invalid_count = 0
-            
+
             for persona in self.dynamic_personas:
                 prompt = persona.get('prompt', '').lower()
                 is_valid = True
-                
+
                 # Check for common invalid operators
                 invalid_operators = [
                     'rolling_vol', 'realized_vol', 'garch_model', 'forecast_vol', 'volatility_index',
@@ -5507,71 +5838,71 @@ Return JSON format:
                     'rolling_volatility', 'momentum_rank', 'mom_delta', 'mom_sum', 'mom_scale',
                     'mom_zscore', 'mom_corr', 'mom_regression', 'mom_std_dev', 'mom_backfill'
                 ]
-                
+
                 for invalid_op in invalid_operators:
                     if invalid_op in prompt:
                         is_valid = False
                         break
-                
+
                 if is_valid:
                     valid_personas.append(persona)
                 else:
                     invalid_count += 1
                     logger.info(f"🗑️ Removing invalid persona: {persona['name']} (uses non-existent operators)")
-            
+
             if invalid_count > 0:
                 self.dynamic_personas = valid_personas
                 logger.info(f"🧹 Cleared {invalid_count} invalid dynamic personas, {len(valid_personas)} remaining")
-                
+
                 # Save the cleaned personas
                 self._save_dynamic_personas()
-            
+
         except Exception as e:
             logger.warning(f"⚠️ Failed to clear invalid dynamic personas: {e}")
-    
+
     def _find_replacement_field(self, invalid_field: str, valid_fields: set, data_fields: list) -> Optional[str]:
         """Find a suitable replacement field for an invalid field"""
         # Simple stub - return None to disable field replacement
         return None
-    
+
     def _cleanup_underperforming_personas(self, performance_threshold: float = 0.3, min_uses: int = 5):
         """Remove underperforming personas based on performance metrics"""
         try:
             logger.info("🧹 Starting persona cleanup process...")
-            
+
             # Get all persona performance data
             all_personas = self.personas + self.dynamic_personas
             personas_to_remove = []
-            
+
             for persona in all_personas:
                 persona_id = persona.get('id', f"static_{self.personas.index(persona) if persona in self.personas else 'dynamic'}")
                 performance = self.persona_bandit.get_persona_performance(persona_id)
-                
+
                 # Check if persona should be removed
                 should_remove = False
                 removal_reason = ""
-                
+
                 # Skip if persona hasn't been used enough
                 if performance.total_uses < min_uses:
                     continue
-                
+
                 # Check performance score
                 if performance.performance_score < performance_threshold:
                     should_remove = True
                     removal_reason = f"Low performance score: {performance.performance_score:.3f}"
-                
+
                 # Check success rate
                 elif performance.success_rate < 0.1 and performance.total_uses >= 10:
                     should_remove = True
                     removal_reason = f"Low success rate: {performance.success_rate:.3f}"
-                
+
                 # Check if persona is too old and unused
                 current_time = time.time()
                 days_since_last_use = (current_time - performance.last_used) / (24 * 3600)
                 if days_since_last_use > 7 and performance.total_uses < 3:
                     should_remove = True
                     removal_reason = f"Unused for {days_since_last_use:.1f} days"
-                
+
                 if should_remove:
                     personas_to_remove.append({
                         'persona': persona,
@@ -5579,7 +5910,7 @@ Return JSON format:
                         'reason': removal_reason,
                         'performance': performance
                     })
-            
+
             # Remove underperforming personas
             removed_count = 0
             for removal_info in personas_to_remove:
@@ -5587,76 +5918,76 @@ Return JSON format:
                 persona_id = removal_info['persona_id']
                 reason = removal_info['reason']
                 performance = removal_info['performance']
-                
+
                 logger.info(f"🗑️ Removing underperforming persona: {persona['name']} - {reason}")
                 logger.info(f"   Uses: {performance.total_uses}, Success Rate: {performance.success_rate:.3f}, Score: {performance.performance_score:.3f}")
-                
+
                 # Remove from dynamic personas if it's a dynamic persona
                 if persona in self.dynamic_personas:
                     self.dynamic_personas.remove(persona)
                     removed_count += 1
-                
+
                 # Remove from persona bandit
                 if persona_id in self.persona_bandit.persona_stats:
                     del self.persona_bandit.persona_stats[persona_id]
-            
+
             if removed_count > 0:
                 logger.info(f"🧹 Removed {removed_count} underperforming personas")
                 # Save the cleaned personas
                 self._save_dynamic_personas()
-            
+
             return removed_count
-            
+
         except Exception as e:
             logger.error(f"❌ Error during persona cleanup: {e}")
             return 0
-    
+
     def _generate_high_performance_personas(self, count: int = 3):
         """Generate new high-performance personas to replace removed ones"""
         try:
             logger.info(f"🧬 Generating {count} new high-performance personas...")
-            
+
             # Get top performing personas for inspiration
             top_personas = self.persona_bandit.get_top_personas(3)
-            
+
             new_personas = []
             for i in range(count):
                 # Create a new persona based on successful patterns
                 new_persona = self._create_optimized_persona(top_personas)
                 if new_persona:
                     new_personas.append(new_persona)
-            
+
             # Add new personas to the system
             for persona in new_personas:
                 self.dynamic_personas.append(persona)
                 self.persona_bandit.add_persona(
-                    persona['id'], 
-                    persona['name'], 
+                    persona['id'],
+                    persona['name'],
                     persona['style']
                 )
                 logger.info(f"✅ Added new optimized persona: {persona['name']}")
-            
+
             # Save the updated personas
             self._save_dynamic_personas()
-            
+
             return len(new_personas)
-            
+
         except Exception as e:
             logger.error(f"❌ Error generating new personas: {e}")
             return 0
-    
+
     def _create_optimized_persona(self, top_personas: List[PersonaPerformance]) -> Optional[Dict]:
         """Create a new persona optimized based on top performers"""
         try:
             # Analyze successful patterns from top personas
             successful_operators = []
             successful_styles = []
-            
+
             for persona in top_personas:
                 if persona.performance_score > 0.5:
                     # Extract successful patterns (this is a simplified approach)
                     successful_styles.append(persona.style)
-            
+
             # Generate new persona based on successful patterns
             persona_templates = [
                 {
@@ -5675,13 +6006,13 @@ Return JSON format:
                     "base_prompt": "🤖 MACHINE LEARNING QUANT - 'PATTERN RECOGNITION MASTERY':\n\n- **OPERATOR FOCUS & PERCENTAGES**:\n  - **TIME SERIES**: ts_regression, ts_corr, ts_rank, ts_delta (55%)\n  - **CROSS SECTIONAL**: rank, scale, quantile, winsorize (25%)\n  - **LOGICAL**: greater, less_equal, and, not_equal (10%)\n  - **ARITHMETIC**: add, subtract, multiply, divide (10%)\n\n- **FIELD USAGE PATTERNS**:\n  - Close prices (45%)\n  - Volume (25%)\n  - High/Low (20%)\n  - Industry/Sector (10%)\n\n- **SPECIFIC STRATEGIES & EXAMPLES**:\n  * **Pattern Recognition**: Use `ts_regression(close, 30)` to identify linear trends and predict future movements.\n  * **Anomaly Detection**: Apply `ts_rank(volume, 20)` to detect unusual trading patterns.\n  * **Feature Engineering**: Combine multiple indicators using `add(ts_delta(close), ts_rank(volume))`.\n\n- **EMOJI INDICATORS**:\n  🧠 - AI Analysis\n  🔍 - Pattern Detection\n  📊 - Feature Engineering\n  🚀 - Predictive Power\n\n- **FINAL REQUIREMENTS**:\n  - Use advanced statistical techniques\n  - Implement proper cross-validation\n  - Focus on robust, generalizable patterns"
                 }
             ]
-            
+
             # Select a random template and customize it
             template = random.choice(persona_templates)
-            
+
             # Generate unique ID
             persona_id = f"optimized_{int(time.time())}_{random.randint(1000, 9999)}"
-            
+
             # Create the new persona
             new_persona = {
                 "id": persona_id,
@@ -5691,24 +6022,24 @@ Return JSON format:
                 "generated_at": time.time(),
                 "generation_type": "optimized_replacement"
             }
-            
+
             return new_persona
-            
+
         except Exception as e:
             logger.error(f"❌ Error creating optimized persona: {e}")
             return None
-    
+
     def _perform_persona_maintenance(self):
         """Perform comprehensive persona maintenance - cleanup and generation"""
         try:
             logger.info("🔧 Starting comprehensive persona maintenance...")
-            
+
             # Step 1: Cleanup underperforming personas
             removed_count = self._cleanup_underperforming_personas(
                 performance_threshold=0.25,  # Remove personas with score < 0.25
                 min_uses=3  # Only consider personas used at least 3 times
             )
-            
+
             # Step 2: Generate new personas to replace removed ones
             if removed_count > 0:
                 new_count = self._generate_high_performance_personas(count=min(removed_count, 5))
@@ -5718,17 +6049,17 @@ Return JSON format:
                 if len(self.dynamic_personas) < 10:  # Keep minimum diversity
                     new_count = self._generate_high_performance_personas(count=2)
                     logger.info(f"🌱 Added {new_count} new personas for diversity")
-            
+
             # Step 3: Log current persona statistics
             total_personas = len(self.personas) + len(self.dynamic_personas)
             logger.info(f"📊 Persona maintenance complete. Total personas: {total_personas} ({len(self.personas)} static, {len(self.dynamic_personas)} dynamic)")
-            
+
             return True
-            
+
         except Exception as e:
             logger.error(f"❌ Error during persona maintenance: {e}")
             return False
-    
+
     def _fix_unknown_variable_retry(self, template: str, error_message: str) -> str:
         """Simple stub - return template as-is"""
         return template
@@ -5737,26 +6068,26 @@ Return JSON format:
         #     # Common fields (don't validate these as they're always valid)
         #     'close', 'volume', 'returns'
         # }
-        
+
         # # Only validate words that are NOT operators
         # template_fields = [word for word in all_words if word not in operators_to_exclude]
-        
+
         # # FIRST: Fix field name modifications (suffixes, prefixes, etc.)
         # template = self._fix_field_name_modifications(template, list(valid_field_ids))
-        
+
         # # Track changes made
         # changes_made = []
-        
+
         # for field_name in template_fields:
         #     if field_name in valid_field_ids:
         #         # Field exists and is valid for this region
         #         field_info = field_map[field_name]
-                
-        #         # Field is valid - let Ollama decide how to handle VECTOR fields
+
+        #         # Field is valid - let Remote decide how to handle VECTOR fields
         #         # No automatic conversion - let the LLM make intelligent decisions
-                
+
         #         logger.info(f"✅ Field {field_name} is valid for region {region} (type: {field_info.get('type', 'UNKNOWN')})")
-                
+
         #     else:
         #         # Field doesn't exist for this region, replace with a valid one
         #         # Find a similar field or use a common one
@@ -5771,68 +6102,68 @@ Return JSON format:
         #             template = template.replace(field_name, fallback_field)
         #             changes_made.append(f"Replaced invalid field {field_name} with fallback {fallback_field}")
         #             logger.info(f"🔧 Replaced invalid field {field_name} with fallback {fallback_field} for region {region}")
-        
+
         # if changes_made:
         #     logger.info(f"🔧 FIELD VALIDATION: Made {len(changes_made)} changes for region {region}:")
         #     for change in changes_made:
         #         logger.info(f"   - {change}")
         # else:
         #     logger.info(f"✅ FIELD VALIDATION: All fields are valid for region {region}")
-        
+
         # return template
-    
+
     def _find_replacement_field(self, invalid_field: str, valid_fields: set, data_fields: list) -> Optional[str]:
         """Find a suitable replacement field for an invalid field"""
         # Try to find a field with similar name
         for field in data_fields:
             field_id = field['id']
-            if (invalid_field.lower() in field_id.lower() or 
+            if (invalid_field.lower() in field_id.lower() or
                 field_id.lower() in invalid_field.lower()):
                 return field_id
-        
+
         # Try to find a field with similar description
         for field in data_fields:
             description = field.get('description', '').lower()
             if invalid_field.lower() in description:
                 return field['id']
-        
+
         # Use a high-priority field (high pyramid multiplier, low usage)
         prioritized_fields = self._prioritize_fields(data_fields)
         if prioritized_fields:
             return prioritized_fields[0]['id']
-        
+
         return None
-    
+
     def _validate_simulation_settings(self, region: str, delay: int, neutralization: str):
         """Validate that simulation settings match data fields exactly"""
         try:
             # Get data fields for this exact region and delay
             data_fields = self.get_data_fields_for_region(region, delay)
-            
+
             if not data_fields:
                 logger.warning(f"⚠️ No data fields found for region {region} delay {delay}")
                 return
-            
+
             # Check if the data fields match the region settings
             config = self.region_configs[region]
-            
+
             # Validate universe matches
             field_universes = set(field.get('universe', '') for field in data_fields)
-            if config.universe not in field_universes:
-                logger.warning(f"⚠️ Universe mismatch: config={config.universe}, fields={field_universes}")
-            
+            if 'TOP500' not in field_universes:
+                logger.warning(f"⚠️ Universe mismatch: config=TOP500, fields={field_universes}")
+
             # Validate region matches
             field_regions = set(field.get('region', '') for field in data_fields)
             if region not in field_regions:
                 logger.warning(f"⚠️ Region mismatch: expected={region}, fields={field_regions}")
-            
+
             # Validate delay matches
             field_delays = set(field.get('delay', -1) for field in data_fields)
             if delay not in field_delays:
                 logger.warning(f"⚠️ Delay mismatch: expected={delay}, fields={field_delays}")
-            
+
             # Log validation results
-            logger.info(f"✅ SIMULATION VALIDATION: Region={region}, Universe={config.universe}, Delay={delay}")
+            logger.info(f"✅ SIMULATION VALIDATION: Region={region}, Universe=TOP500, Delay={delay}")
             logger.info(f"   Data fields: {len(data_fields)} available")
             logger.info(f"   Field types: {set(field.get('type', 'UNKNOWN') for field in data_fields)}")
             logger.info(f"   Field regions: {field_regions}")
@@ -5843,7 +6174,7 @@ Return JSON format:
             logger.error(f"❌ SIMULATION VALIDATION ERROR: {e}")
     
     def _extract_fields_from_ollama_template(self, template: str) -> List[str]:
-        """Extract field names from Ollama-generated template, excluding operators"""
+        """Extract field names from Remote-generated template, excluding operators"""
         # Known operators that should NOT be treated as fields
         known_operators = {
             'abs', 'add', 'and', 'bucket', 'days_from_last_change', 'densify', 'divide', 'equal', 'greater',
@@ -6228,7 +6559,7 @@ Return JSON format:
         """Get real examples from submitted WorldQuant Brain alphas"""
         try:
             # Fetch real submitted alphas from WorldQuant Brain API
-            api_url = "https://api.worldquantbrain.com/users/self/alphas"
+            api_endpoint = "https://api.worldquantbrain.com/users/self/alphas"
             params = {
                 'limit': 10,
                 'offset': 0,
@@ -6237,7 +6568,7 @@ Return JSON format:
                 'hidden': 'false'
             }
             
-            response = self.make_api_request('GET', api_url, timeout=10, params=params)
+            response = self.make_api_request('GET', api_endpoint, timeout=10, params=params)
             if response.status_code == 200:
                 data = response.json()
                 alphas = data.get('results', [])
@@ -6700,7 +7031,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
         
         settings = SimulationSettings(
             region=region,
-            universe=config.universe,
+            universe='TOP500',
             delay=delay,
             maxTrade="ON" if config.max_trade else "OFF"
         )
@@ -7124,6 +7455,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
         # During exploitation phase, shuffle data fields to ensure different combinations
         # DISABLED: Keep consistent behavior throughout
         if False and self.exploitation_phase:
+            import random
             data_fields = random.sample(data_fields, len(data_fields))
             logger.info(f"🎯 EXPLOITATION: Shuffled {len(data_fields)} data fields for {region}")
         
@@ -8331,7 +8663,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                 return TemplateResult(
                     template="",
                     region=region,
-                    settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+                    settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
                     success=False,
                     error_message="No templates generated",
                     alpha_id="",
@@ -8410,7 +8742,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                 return TemplateResult(
                     template=best_template.get('template', ''),
                     region=region,
-                    settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=best_template.get('neutralization', 'INDUSTRY')),
+                    settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=best_template.get('neutralization', 'INDUSTRY')),
                     success=False,
                     error_message="No variations generated",
                     alpha_id="",
@@ -8530,7 +8862,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                 'settings': {
                     'instrumentType': 'EQUITY',
                     'region': region,
-                    'universe': self.region_configs[region].universe,
+                    'universe': 'TOP500',
                     'delay': delay,
                     'decay': 0,
                     'neutralization': neutralization,
@@ -8562,7 +8894,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                 return TemplateResult(
                     template=template['template'],
                     region=region,
-                    settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+                    settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
                     success=False,
                     error_message=error_message,
                     alpha_id="",
@@ -8580,7 +8912,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                 return TemplateResult(
                     template=template['template'],
                     region=region,
-                    settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+                    settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
                     success=False,
                     error_message=error_message,
                     alpha_id="",
@@ -8602,7 +8934,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
             return TemplateResult(
                 template=template['template'],
                 region=region,
-                settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+                settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
                 success=False,
                 error_message=error_message,
                 alpha_id="",
@@ -8639,7 +8971,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                             return TemplateResult(
                                 template=template['template'],
                                 region=region,
-                                settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+                                settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
                                 success=False,
                                 error_message="No alphaId in simulation response",
                                 alpha_id="",
@@ -8647,7 +8979,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                             )
                         
                         # Fetch the alpha data using the alphaId
-                        logger.info(f"Simulation complete, fetching alpha {alpha_id}")
+                        logger.info(f"Simulation complet, fetching alpha {alpha_id}")
                         alpha_response = self.make_api_request('GET', f'https://api.worldquantbrain.com/alphas/{alpha_id}')
                         
                         if alpha_response.status_code != 200:
@@ -8655,7 +8987,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                             return TemplateResult(
                                 template=template['template'],
                                 region=region,
-                                settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+                                settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
                                 success=False,
                                 error_message=f"Failed to fetch alpha: {alpha_response.status_code}",
                                 alpha_id="",
@@ -8664,7 +8996,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                         
                         alpha_data = alpha_response.json()
                         is_data = alpha_data.get('is', {})
-                        
+                        e
                         # Extract metrics from the alpha data
                         sharpe = is_data.get('sharpe', 0)
                         fitness = is_data.get('fitness', 0)
@@ -8712,7 +9044,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                                 temp_result = TemplateResult(
                                     template=template['template'],
                                     region=region,
-                                    settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+                                    settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
                                     sharpe=sharpe,
                                     fitness=fitness if fitness is not None else 0,
                                     turnover=turnover,
@@ -8736,7 +9068,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                         return TemplateResult(
                             template=template['template'],
                             region=region,
-                            settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+                            settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
                             sharpe=sharpe,
                             fitness=fitness if fitness is not None else 0,
                             turnover=turnover,
@@ -8755,7 +9087,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                         # Record the failure for learning with simulation settings
                         settings_info = {
                             'region': region,
-                            'universe': self.region_configs[region].universe,
+                            'universe': 'TOP500',
                             'delay': delay,
                             'neutralization': template.get('neutralization', 'INDUSTRY')
                         }
@@ -8764,7 +9096,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                         return TemplateResult(
                             template=template['template'],
                             region=region,
-                            settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+                            settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
                             success=False,
                             error_message=error_message,
                             timestamp=time.time()
@@ -8776,7 +9108,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                         error_message = "Simulation failed with WARNING status"
                         settings_info = {
                             'region': region,
-                            'universe': self.region_configs[region].universe,
+                            'universe': 'TOP500',
                             'delay': delay,
                             'neutralization': template.get('neutralization', 'INDUSTRY')
                         }
@@ -8785,7 +9117,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
                         return TemplateResult(
                             template=template['template'],
                             region=region,
-                            settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+                            settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
                             success=False,
                             error_message=error_message,
                             timestamp=time.time()
@@ -8820,7 +9152,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
         return TemplateResult(
             template=template['template'],
             region=region,
-            settings=SimulationSettings(region=region, universe=self.region_configs[region].universe, delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
+            settings=SimulationSettings(region=region, universe='TOP500', delay=delay, neutralization=template.get('neutralization', 'INDUSTRY')),
             success=False,
             error_message=error_message,
             alpha_id="",
@@ -9341,7 +9673,7 @@ These are actual submitted alphas with real performance metrics. Use them as ins
 def main():
     parser = argparse.ArgumentParser(description='Enhanced template generator v2 with TRUE CONCURRENT subprocess execution')
     parser.add_argument('--credentials', default='credential.txt', help='Path to credentials file')
-    parser.add_argument('--ollama-model', default='qwen2.5-coder:7b', help='Ollama model to use (default: qwen2.5-coder)')
+    parser.add_argument('--ollama-model', default='qwen2.5-coder:7b', help='Remote model to use (default: DeepSeek-R1-0528-Qwen3-8B)')
     parser.add_argument('--output', default='enhanced_results_v2.json', help='Output filename')
     parser.add_argument('--progress-file', default='template_progress_v2.json', help='Progress file')
     parser.add_argument('--regions', nargs='+', help='Regions to process (default: all)')

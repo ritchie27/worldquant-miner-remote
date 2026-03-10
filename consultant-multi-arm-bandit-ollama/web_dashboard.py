@@ -6,14 +6,13 @@ Provides a simple web interface to monitor mining progress and results.
 
 import os
 import json
-import time
 import argparse
 import logging
 from datetime import datetime
 from flask import Flask, render_template_string, jsonify, request
 from flask_cors import CORS
-import psutil
-import GPUtil
+
+
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -195,7 +194,7 @@ DASHBOARD_TEMPLATE = """
             <h1>🚀 Integrated Alpha Mining System</h1>
             <p>Real-time monitoring and status tracking</p>
         </div>
-        
+
         <div class="content">
             <div class="grid">
                 <div class="card">
@@ -277,40 +276,7 @@ DASHBOARD_TEMPLATE = """
                     </div>
                 </div>
 
-                <div class="card">
-                    <h3>System Resources</h3>
-                    <div class="metric">
-                        <span class="metric-label">CPU Usage</span>
-                        <span class="metric-value">{{ "%.1f"|format(system_metrics.cpu_percent) }}%</span>
-                    </div>
-                    <div class="metric">
-                        <span class="metric-label">Memory Usage</span>
-                        <span class="metric-value">{{ "%.1f"|format(system_metrics.memory_percent) }}%</span>
-                    </div>
-                    <div class="metric">
-                        <span class="metric-label">Disk Usage</span>
-                        <span class="metric-value">{{ "%.1f"|format(system_metrics.disk_percent) }}%</span>
-                    </div>
-                    <div class="metric">
-                        <span class="metric-label">GPU Count</span>
-                        <span class="metric-value">{{ system_metrics.gpu_count }}</span>
-                    </div>
-                    {% if system_metrics.gpu_info %}
-                    <div class="gpu-info">
-                        {% for gpu in system_metrics.gpu_info %}
-                        <div class="gpu-card">
-                            <div class="gpu-name">{{ gpu.name }}</div>
-                            <div class="gpu-metrics">
-                                <div>VRAM: {{ gpu.memory_used }}MB / {{ gpu.memory_total }}MB</div>
-                                <div>Utilization: {{ gpu.utilization }}%</div>
-                                <div>Temperature: {{ gpu.temperature }}°C</div>
-                            </div>
-                        </div>
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
+            
 
             <div class="logs-section">
                 <h3>📋 Recent Activity Logs</h3>
@@ -333,62 +299,66 @@ DASHBOARD_TEMPLATE = """
 </html>
 """
 
-def get_system_metrics():
-    """Get system resource metrics."""
-    try:
-        cpu_percent = psutil.cpu_percent(interval=1)
-        memory = psutil.virtual_memory()
-        disk = psutil.disk_usage('/')
-        
-        # Get GPU information
-        gpu_info = []
-        gpu_count = 0
-        try:
-            gpus = GPUtil.getGPUs()
-            gpu_count = len(gpus)
-            for gpu in gpus:
-                gpu_info.append({
-                    'name': gpu.name,
-                    'memory_used': gpu.memoryUsed,
-                    'memory_total': gpu.memoryTotal,
-                    'utilization': gpu.load * 100,
-                    'temperature': gpu.temperature
-                                    })
-        except Exception as e:
-            gpu_count = 0
-            gpu_info = []
-        
-        return {
-            'cpu_percent': cpu_percent,
-            'memory_percent': memory.percent,
-            'disk_percent': (disk.used / disk.total) * 100,
-            'gpu_count': gpu_count,
-            'gpu_info': gpu_info
-        }
-    except Exception as e:
-        return {
-            'cpu_percent': 0,
-            'memory_percent': 0,
-            'disk_percent': 0,
-            'gpu_count': 0,
-            'gpu_info': []
-        }
+
+# def get_system_metrics():
+#     """Get system resource metrics."""
+#     try:
+#         cpu_percent = psutil.cpu_percent(interval=1)
+#         memory = psutil.virtual_memory()
+#         disk = psutil.disk_usage('/')
+#
+#         # Get GPU information
+#         gpu_info = []
+#         gpu_count = 0
+#         try:
+#             gpus = GPUtil.getGPUs()
+#             gpu_count = len(gpus)
+#             for gpu in gpus:
+#                 gpu_info.append({
+#                     'name': gpu.name,
+#                     'memory_used': gpu.memoryUsed,
+#                     'memory_total': gpu.memoryTotal,
+#                     'utilization': gpu.load * 100,
+#                     'temperature': gpu.temperature
+#                 })
+#         except Exception as e:
+#             gpu_count = 0
+#             gpu_info = []
+#
+#         return {
+#             'cpu_percent': cpu_percent,
+#             'memory_percent': memory.percent,
+#             'disk_percent': (disk.used / disk.total) * 100,
+#             'gpu_count': gpu_count,
+#             'gpu_info': gpu_info
+#         }
+#     except Exception as e:
+#         return {
+#             'cpu_percent': 0,
+#             'memory_percent': 0,
+#             'disk_percent': 0,
+#             'gpu_count': 0,
+#             'gpu_info': []
+#         }
+
 
 def get_ollama_status():
     """Check if Ollama service is running."""
     try:
         import requests
-        response = requests.get('http://localhost:11434/api/tags', timeout=5)
+        response = requests.get('https://api.edgefn.net/v1/chat/completions', timeout=5)
         return response.status_code == 200
-                    except:
+    except:
         return False
+
 
 def get_orchestrator_status():
     """Check if alpha orchestrator is running."""
     try:
         return os.path.exists('orchestrator_state.json')
-                        except:
+    except:
         return False
+
 
 def get_mining_stats():
     """Get mining statistics from orchestrator state."""
@@ -404,9 +374,9 @@ def get_mining_stats():
                     'current_cycle': state.get('current_cycle', 0),
                     'total_cycles': state.get('total_cycles', 0)
                 }
-        except Exception as e:
+    except Exception as e:
         pass
-    
+
     return {
         'total_adaptive_alphas': 0,
         'total_generator_alphas': 0,
@@ -416,30 +386,32 @@ def get_mining_stats():
         'total_cycles': 0
     }
 
+
 def get_ollama_info():
     """Get Ollama model information."""
     try:
         import requests
-        response = requests.get('http://localhost:11434/api/tags', timeout=5)
+        response = requests.get('https://api.edgefn.net/v1/chat/completions', timeout=5)
         if response.status_code == 200:
             data = response.json()
             models = data.get('models', [])
-            current_model = 'deepseek-r1:8b'  # Default model
+            current_model = 'DeepSeek-R1-0528-Qwen3-8B'  # Default model
             return {
                 'current_model': current_model,
                 'model_loaded': len(models) > 0,
                 'available_models': models,
                 'last_update': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
             }
-        except Exception as e:
+    except Exception as e:
         pass
-            
-            return {
-        'current_model': 'Unknown',
-        'model_loaded': False,
-        'available_models': [],
-        'last_update': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    }
+
+        return {
+            'current_model': 'Unknown',
+            'model_loaded': False,
+            'available_models': [],
+            'last_update': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        }
+
 
 def get_recent_logs():
     """Get recent logs from various log files."""
@@ -449,7 +421,7 @@ def get_recent_logs():
         'logs/adaptive_alpha_miner.log',
         'logs/alpha_generator_ollama.log'
     ]
-    
+
     recent_logs = []
     for log_file in log_files:
         if os.path.exists(log_file):
@@ -461,17 +433,18 @@ def get_recent_logs():
                     recent_logs.extend([f"[{log_file}] {line.strip()}" for line in recent_lines])
             except Exception as e:
                 recent_logs.append(f"[{log_file}] Error reading log: {str(e)}")
-    
+
     # Sort by timestamp if available
     recent_logs.sort(reverse=True)
-    
+
     # Return last 20 log entries
     return '\n'.join(recent_logs[-20:]) if recent_logs else "No recent logs available"
+
 
 @app.route('/')
 def dashboard():
     """Main dashboard page."""
-    system_metrics = get_system_metrics()
+    # system_metrics = get_system_metrics()
     system_status = {
         'orchestrator_online': get_orchestrator_status(),
         'ollama_online': get_ollama_status(),
@@ -480,13 +453,14 @@ def dashboard():
     mining_stats = get_mining_stats()
     ollama_info = get_ollama_info()
     recent_logs = get_recent_logs()
-    
+
     return render_template_string(DASHBOARD_TEMPLATE,
-                                system_metrics=system_metrics,
-                                system_status=system_status,
-                                mining_stats=mining_stats,
-                                ollama_info=ollama_info,
-                                recent_logs=recent_logs)
+                                  # system_metrics=system_metrics,
+                                  system_status=system_status,
+                                  mining_stats=mining_stats,
+                                  ollama_info=ollama_info,
+                                  recent_logs=recent_logs)
+
 
 @app.route('/api/status')
 def api_status():
@@ -498,9 +472,10 @@ def api_status():
             'ollama_online': get_ollama_status()
         },
         'mining_stats': get_mining_stats(),
-        'system_metrics': get_system_metrics(),
+        # 'system_metrics': get_system_metrics(),
         'ollama_info': get_ollama_info()
     })
+
 
 def main():
     """Main function to run the web dashboard."""
@@ -508,14 +483,15 @@ def main():
     parser.add_argument('--port', type=int, default=8080, help='Port to run the dashboard on')
     parser.add_argument('--host', type=str, default='0.0.0.0', help='Host to bind to')
     parser.add_argument('--debug', action='store_true', help='Enable debug mode')
-    
+
     args = parser.parse_args()
-    
+
     print(f"🚀 Starting Integrated Alpha Mining System Dashboard")
     print(f"📊 Dashboard will be available at: http://{args.host}:{args.port}")
     print(f"🔧 Debug mode: {'Enabled' if args.debug else 'Disabled'}")
-    
+
     app.run(host=args.host, port=args.port, debug=args.debug)
+
 
 if __name__ == '__main__':
     main()
